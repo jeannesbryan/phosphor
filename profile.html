@@ -147,11 +147,11 @@
             <div id="user-posts-container">
                 <p class="text-muted text-center">[ Waiting for relay synchronization... ]</p>
             </div>
-            <div class="text-center mt-3">
-                <button id="loadOlderBtn" class="t-btn text-success" title="Request posts older than the oldest one shown">[ LOAD_OLDER_POSTS ]</button>
-                <div id="loadOlderNote" class="fs-small opacity-50 mt-1"></div>
-            </div>
+            <!-- One control, not two. The button reveals posts already in memory
+                 first and only asks the relays once that buffer runs out, so a
+                 reader never has to know which kind of "more" they want. -->
             <button id="loadMoreBtn" class="t-btn w-100 mt-3 hidden" onclick="loadMorePosts()">[ LOAD MORE ]</button>
+            <div id="loadMoreNote" class="fs-small opacity-50 mt-1 text-center"></div>
         </section>
     </div>
 
@@ -385,47 +385,60 @@
            page of results from doubling the feed. */
         let lastFeedFilter = null;
         let paginating = false;
+        /* Set once a relay has answered a paging request with nothing new. Until
+           then the button stays available even when the local buffer is empty,
+           because only a relay can tell us the writing has actually run out. */
+        let relaysExhausted = false;
 
+        /* Posts this page is holding, in full. NOT the cards on screen: the feed
+           renders currentDisplayLimit of them, so scanning the DOM would report a
+           truncated oldest post and ask a relay for posts it already sent. */
         function heldProfileEvents() {
-            let held = [];
-            document.querySelectorAll('#user-posts-container [id^="post-"]').forEach(el => {
-                let id = el.id.replace('post-', '');
-                let ev = userEventsList.find(e => e.id === id);
-                if (ev) held.push(ev);
-            });
-            return held;
+            return userEventsList.slice();
         }
 
-        function setLoadOlderNote(text) {
-            let el = document.getElementById('loadOlderNote');
+        function setLoadMoreNote(text) {
+            let el = document.getElementById('loadMoreNote');
             if (el) el.textContent = text || '';
         }
 
-        function loadOlderPosts() {
+        /* Every event this page holds, so an `until` that is genuinely older than
+           everything we have. Reads the list, never the cards. */
+        function pagingFilter() {
+            if (!window.NostrPaginate) return null;
+            return window.NostrPaginate.nextFilter(lastFeedFilter, heldProfileEvents(), 100);
+        }
+
+        function requestOlderPosts() {
             if (paginating || !window.NostrPaginate) return;
-            let held = heldProfileEvents();
-            let filter = window.NostrPaginate.nextFilter(lastFeedFilter, held, 100);
-            if (!filter) { setLoadOlderNote('[ nothing to page from yet ]'); return; }
+            let filter = pagingFilter();
+            if (!filter) { setLoadMoreNote('[ nothing to page from yet ]'); return; }
             let open = activeSockets.filter(s => s && s.readyState === WebSocket.OPEN);
-            if (!open.length) { setLoadOlderNote('[ no relay connected ]'); return; }
+            if (!open.length) { setLoadMoreNote('[ no relay connected ]'); return; }
             paginating = true;
-            setLoadOlderNote('[ asking relays for older posts... ]');
+            setLoadMoreNote('[ asking relays for older posts... ]');
+            let heldBefore = userEventsList.length;
+            let shownBefore = currentDisplayLimit;
             let req = JSON.stringify(["REQ", "posts-older-" + Math.random().toString(36).slice(2), filter]);
             open.forEach(s => { try { s.send(req); } catch (e) {} });
             /* A silent relay must not leave the button stuck forever. */
             setTimeout(function () {
                 paginating = false;
-                let after = heldProfileEvents().length;
-                setLoadOlderNote(after > held.length
-                    ? '[ ' + (after - held.length) + ' older posts loaded ]'
-                    : '[ no relay had anything older ]');
+                let gained = userEventsList.length - heldBefore;
+                if (gained > 0) {
+                    /* Newly fetched posts are older than everything on screen, so the
+                       render limit has to grow past them or they stay invisible. */
+                    currentDisplayLimit = Math.max(shownBefore + gained, currentDisplayLimit + 10);
+                    renderChronologicalFeed();
+                    setLoadMoreNote('[ ' + gained + ' older ' + (gained === 1 ? 'post' : 'posts') + ' loaded ]');
+                } else {
+                    relaysExhausted = true;
+                    setLoadMoreNote('[ no relay had anything older ]');
+                    updateLoadMoreVisibility();
+                }
             }, 4000);
         }
 
-        document.addEventListener('DOMContentLoaded', function () {
-            let btn = document.getElementById('loadOlderBtn');
-            if (btn) btn.addEventListener('click', loadOlderPosts);
-        });
         let currentDisplayLimit = 10; let debounceTimer = null;
         let targetFollowingPubkeys = []; let targetFollowersPubkeys = []; let targetMutedPubkeys = [];
         let myFollowingPubkeys = []; let myMutedPubkeys = []; let myMuteEvent = null;
@@ -979,7 +992,26 @@
 
         function updateRelayCounter(onlineCount) { relayStatusBtn.textContent = `[ RELAYS: ${onlineCount}/${RELAYS.length} ONLINE ]`; }
         function triggerDebouncedRender() { clearTimeout(debounceTimer); debounceTimer = setTimeout(() => { renderChronologicalFeed(); }, 300); }
-        function loadMorePosts() { currentDisplayLimit += 10; renderChronologicalFeed(); }
+        /* ONE control for both kinds of "more". Reveal what the page already holds
+           first; only when that buffer is used up does a click cost a relay
+           round trip. The reader never has to pick the right button. */
+        function loadMorePosts() {
+            if (userEventsList.length > currentDisplayLimit) {
+                currentDisplayLimit += 10;
+                renderChronologicalFeed();
+                setLoadMoreNote('');
+                return;
+            }
+            requestOlderPosts();
+        }
+
+        /* Visible while there is either a buffered post to reveal or a relay that
+           has not yet said it has nothing older. */
+        function updateLoadMoreVisibility() {
+            let hasBuffered = userEventsList.length > currentDisplayLimit;
+            if (hasBuffered || !relaysExhausted) loadMoreBtn.classList.remove('hidden');
+            else loadMoreBtn.classList.add('hidden');
+        }
 
         function renderChronologicalFeed() {
             /* Addressable videos (NIP-71) can be republished; keep only the
@@ -1237,7 +1269,7 @@
                 });
             });
             
-            if (userEventsList.length > currentDisplayLimit) loadMoreBtn.classList.remove('hidden'); else loadMoreBtn.classList.add('hidden');
+            updateLoadMoreVisibility();
         }
 
 

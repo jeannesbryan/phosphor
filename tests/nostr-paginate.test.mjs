@@ -201,21 +201,43 @@ ok('the feed filter is remembered for `until`',
     const prof = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'profile.html'), 'utf8');
     ok('profile.html loads the pagination module',
         /<script src="\/assets\/nostr-paginate\.js\?v=[^"]+"><\/script>/.test(prof));
-    ok('profile.html has a control to ask for older posts', /id="loadOlderBtn"/.test(prof));
-    ok('the click is wired',
-        /getElementById\('loadOlderBtn'\)[\s\S]{0,90}addEventListener\('click', loadOlderPosts\)/.test(prof));
+    /* ONE control. This page used to show two buttons that both said "more": the
+       old LOAD MORE revealed buffered posts, a new LOAD OLDER POSTS asked relays
+       for posts it already had. On a page that renders only currentDisplayLimit
+       posts, "no relay had anything older" was printed while 36 older posts sat
+       in memory, one click away on the other button. Two controls describing one
+       action is the bug; these assertions stop it coming back. */
+    ok('profile.html has exactly one paging control',
+        (prof.match(/id="loadMoreBtn"/g) || []).length === 1 &&
+        !/id="loadOlderBtn"/.test(prof));
+    ok('the single control asks for more through one function',
+        /id="loadMoreBtn"[^>]*onclick="loadMorePosts\(\)"/.test(prof));
     ok('the author filter is remembered for `until`',
         /lastFeedFilter = \{ "kinds": \[1, 6, 16, 20, 21, 22, 34235, 34236, 1301, 30023\], "authors": \[targetPubkey\] \}/.test(prof));
     ok('the feed request still sends its own limit',
         /Object\.assign\(\{\}, lastFeedFilter, \{ "limit": 100 \}\)/.test(prof));
     ok('the next filter comes from the module',
-        /NostrPaginate\.nextFilter\(lastFeedFilter, held, 100\)/.test(prof));
+        /NostrPaginate\.nextFilter\(lastFeedFilter, heldProfileEvents\(\), 100\)/.test(prof));
     ok('the request is written to the sockets',
         /open\.forEach\(s => \{ try \{ s\.send\(req\); \}/.test(prof));
-    /* Reading events from the wrong store would gather nothing and always report
-       "nothing older". */
-    ok('held posts are read from this page\'s own event list',
-        /userEventsList\.find\(e => e\.id === id\)/.test(prof));
+    /* THE ROOT CAUSE. heldProfileEvents() used to scan the rendered cards, which
+       hold only currentDisplayLimit of them, so `until` came from the tenth
+       newest post while the page already held forty six. The relay answered
+       truthfully ("nothing older than that") and the reader was told there was
+       nothing older while the other button showed more. It must read the list. */
+    ok('held posts come from the held list, not from the rendered cards',
+        /function heldProfileEvents\(\) \{\s*return userEventsList\.slice\(\);\s*\}/.test(prof) &&
+        !/querySelectorAll\('#user-posts-container \[id\^="post-"\]'\)/.test(prof));
+    /* Reveal buffered posts before spending a request. */
+    ok('the button reveals buffered posts before asking a relay',
+        /if \(userEventsList\.length > currentDisplayLimit\) \{[\s\S]{0,140}currentDisplayLimit \+= 10;[\s\S]{0,120}return;/.test(prof));
+    /* Fetched posts are older than everything on screen, so the render limit
+       must grow past them or the click appears to do nothing. */
+    ok('the render limit grows when a page of older posts arrives',
+        /currentDisplayLimit = Math\.max\(shownBefore \+ gained, currentDisplayLimit \+ 10\)/.test(prof));
+    ok('the button hides only after a relay says nothing is older',
+        /relaysExhausted = true;/.test(prof) &&
+        /if \(hasBuffered \|\| !relaysExhausted\)/.test(prof));
     ok('a duplicate post is not added twice',
         /!userEventsList\.some\(item => item\.id === ev\.id\)/.test(prof));
     ok('a paging subscription cannot be dropped by an exact-id check',
