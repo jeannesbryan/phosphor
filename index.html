@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Phosphor</title>
     
     <!-- SEO & Metadata -->
@@ -42,15 +42,15 @@
     </style>
     <!-- YouTube links inside notes become video players. The rules live in one
          file; pages only use them. See the note in that file. -->
-    <script src="/assets/nostr-embed.js?v=20261017i"></script>
+    <script src="/assets/nostr-embed.js?v=20261225b"></script>
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
-    <script src="/assets/nostr-media-event.js?v=20261017i"></script>
+    <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
     <script src="/assets/nostr-report.js?v=20261017i"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
     <!-- Note structure rules: which notes are replies (NIP-10), which quote
          (NIP-18), and the GitHub link preview card. -->
-    <script src="/assets/nostr-note.js?v=20261017i"></script>
+    <script src="/assets/nostr-note.js?v=20261225b"></script>
     <!-- One definition of "is this a 24H pulse". This rule used to be written
          by hand on seven pages, and the copies had already drifted. -->
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
@@ -66,28 +66,35 @@
     <script src="/assets/nostr-like.js?v=20261017i"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person shows up as "Node_3B4A". Rules live in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261116b"></script>
+    <script src="/assets/nostr-profile.js?v=20261225b"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261116a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261116a"></script>
+    <script src="/assets/nostr-auth.js?v=20261225b"></script>
     <!-- Pagination: fetch notes older than the newest 40. -->
-    <script src="/assets/nostr-paginate.js?v=20261116a"></script>
+    <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
+    <script src="/assets/nostr-guard.js?v=20261225b"></script>
+    <script src="/assets/nostr-sets.js?v=20261225c"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261116a"></script>
+    <script src="/assets/nostr-session.js?v=20261225b"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
     <script src="/assets/nostr-login.js?v=20261116a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261116a"></script>
+    <script src="/assets/nostr-relay.js?v=20261225b"></script>
+    <!-- NIP-65 Outbox/Inbox routing and kind 10002 relay list editor. -->
+    <script src="/assets/nostr-outbox.js?v=20261225c"></script>
+    <!-- NIP-11 relay capability probe + NIP-50 full-text search. -->
+    <script src="/assets/nostr-relay-info.js?v=20261225c"></script>
+    <script src="/assets/nostr-search.js?v=20261225c"></script>
     <!-- Pure card helpers: tag reading, JSON payload, linkify, pace maths. -->
     <script src="/assets/nostr-card.js?v=20261116a"></script>
     <!-- The feed card renderer, lifted out of this page. -->
-    <script src="/assets/nostr-feed-card.js?v=20261116a"></script>
+    <script src="/assets/nostr-feed-card.js?v=20261225c"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -154,8 +161,33 @@
             <div class="t-tabs-header">
                 <button id="tabFollowing" class="t-tab-btn active" onclick="switchTimeline('following')">FOLLOWING</button>
                 <button id="tabGlobal" class="t-tab-btn" onclick="switchTimeline('global')">GLOBAL</button>
+                <button id="tabSearch" class="t-tab-btn" onclick="switchTimeline('search')">SEARCH</button>
             </div>
         </div>
+
+        <section id="searchSection" class="hidden">
+            <div class="border-dashed p-3 mb-4 bg-surface">
+                <div class="fs-small text-muted mb-2">> NIP-50 NETWORK_SEARCH (notes, long-form articles, profiles · supports "exact phrase", domain:, language:, nsfw:false)</div>
+                <div class="d-flex gap-2 flex-wrap mb-2">
+                    <input type="search" id="searchInput" class="t-input m-0" style="flex: 1; min-width: 200px;" maxlength="240" placeholder="Search Nostr (e.g. nostr protocol, &quot;outbox model&quot;, domain:nostr.com)...">
+                    <button id="searchSubmitBtn" class="t-btn t-btn-sm" onclick="executeNetworkSearch()">[SEARCH]</button>
+                    <button id="searchClearBtn" class="t-btn t-btn-sm ghost hidden" onclick="clearNetworkSearch()">[CLEAR]</button>
+                </div>
+                <div class="d-flex gap-2 flex-wrap align-items-center mt-2">
+                    <span class="fs-small opacity-75">SCOPE:</span>
+                    <button class="t-btn t-btn-sm search-scope-btn" data-scope="all" onclick="setSearchScope('all')">[ALL]</button>
+                    <button class="t-btn t-btn-sm ghost search-scope-btn" data-scope="notes" onclick="setSearchScope('notes')">[NOTES]</button>
+                    <button class="t-btn t-btn-sm ghost search-scope-btn" data-scope="articles" onclick="setSearchScope('articles')">[ARTICLES]</button>
+                    <button class="t-btn t-btn-sm ghost search-scope-btn" data-scope="profiles" onclick="setSearchScope('profiles')">[PROFILES]</button>
+                </div>
+                <div id="searchStatusText" class="fs-small opacity-75 mt-2">[ Ready — queries NIP-50 relays in relevance order ]</div>
+            </div>
+            <div id="searchProfilesWrap" class="mb-4 hidden">
+                <div class="fs-small text-success font-bold mb-2">> MATCHING_PROFILES</div>
+                <div id="searchProfilesContainer"></div>
+            </div>
+            <div id="searchResultsContainer"></div>
+        </section>
 
         <section id="feed">
             <div id="posts-container" class="feed-mode-following"></div>
@@ -473,16 +505,14 @@
             let sub = "feed-older-" + Math.random().toString(36).slice(2);
             let req = JSON.stringify(["REQ", sub, filter]);
             open.forEach(s => { try { s.send(req); } catch (e) {} });
-            /* Relays signal the end with EOSE; without a bound this could wait for
-               ever on a silent relay, so the button frees itself regardless. */
-            setTimeout(function () {
+            /* NIP-67: finish as soon as every open relay sends EOSE (closing the
+               one-shot sub cleanly), and honor ["finish"]/["more"]/["auth"] hints;
+               still bounded by 4s if a relay stays silent. */
+            window.NostrPaginate.awaitEose(open, sub, { timeoutMs: 4000 }, function (summary) {
                 paginating = false;
-                let before = held.length;
-                let after = heldFeedEvents().length;
-                setLoadOlderNote(after > before
-                    ? '[ ' + (after - before) + ' older notes loaded ]'
-                    : '[ no relay had anything older ]');
-            }, 4000);
+                let gained = Math.max(0, heldFeedEvents().length - held.length);
+                setLoadOlderNote(window.NostrPaginate.formatNote(gained, 'note', 'notes', summary, '[ no relay had anything older ]'));
+            });
         }
         /* address -> newest event seen, for addressable videos (NIP-71). */
         let addressCards = {};
@@ -500,7 +530,7 @@
         let repostedEvents = new Set();
 
         let myBookmarks = new Set();
-        let myBookmarkEvent = null;
+        let myBookmarkStore = window.NostrSets ? NostrSets.createBookmarkStore() : null;
         let myContactEvent = null; 
 
         const navLoginBtn = document.getElementById('navLoginBtn');
@@ -538,19 +568,22 @@
         const rawEventContent = document.getElementById('rawEventContent');
 
         let activeSockets = [];
+        let outboxRouter = window.NostrOutbox ? NostrOutbox.createOutbox({ getSockets: () => activeSockets }) : null;
 
         async function loadConfig() {
             try {
                 await initDB(); 
                 let res = await fetch('config.json');
                 let config = await res.json();
-                RELAYS = config.relays || [];
+                let savedRelays = localStorage.getItem('phosphor_user_relays');
+                let savedBlossom = localStorage.getItem('phosphor_user_blossom');
+                RELAYS = window.NostrGuard ? NostrGuard.userList(savedRelays, config.relays || [], 'relay') : (config.relays || []);
                 /* Optional override; an empty array turns profile indexes off. */
                 if (Array.isArray(config.profile_relays)) PROFILE_RELAYS = config.profile_relays.slice();
                 // The note module needs the relay list to fetch quoted notes
                 // (tag "q") — its socket is separate and opened only briefly.
                 if (window.NostrNote) window.NostrNote.setRelays(RELAYS);
-                BLOSSOM_SERVERS = config.blossom_servers || [];
+                BLOSSOM_SERVERS = window.NostrGuard ? NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom') : (config.blossom_servers || []);
                 
                 await checkLocalSessions();
                 
@@ -559,6 +592,7 @@
                 connectMultiRelays();
                 initLikeModule();
                 initReportModule();
+                initSearchQueryFromUrl();
             } catch (e) {
                 console.error("Failed to load config.json", e);
                 alert("> ERROR: Missing config.json");
@@ -584,17 +618,31 @@
         function switchTimeline(tab) {
             activeTab = tab;
             let container = document.getElementById('posts-container');
+            let feedSec = document.getElementById('feed');
+            let searchSec = document.getElementById('searchSection');
             let btnFollowing = document.getElementById('tabFollowing');
             let btnGlobal = document.getElementById('tabGlobal');
+            let btnSearch = document.getElementById('tabSearch');
+
+            if (btnFollowing) btnFollowing.classList.toggle('active', tab === 'following');
+            if (btnGlobal) btnGlobal.classList.toggle('active', tab === 'global');
+            if (btnSearch) btnSearch.classList.toggle('active', tab === 'search');
+
+            if (tab === 'search') {
+                if (feedSec) feedSec.classList.add('hidden');
+                if (searchSec) searchSec.classList.remove('hidden');
+                let inp = document.getElementById('searchInput');
+                if (inp) { try { inp.focus(); } catch (e) {} }
+                return;
+            }
+
+            if (searchSec) searchSec.classList.add('hidden');
+            if (feedSec) feedSec.classList.remove('hidden');
 
             if (tab === 'following') {
-                btnFollowing.classList.add('active');
-                btnGlobal.classList.remove('active');
                 container.classList.add('feed-mode-following');
                 container.classList.remove('feed-mode-global');
             } else {
-                btnGlobal.classList.add('active');
-                btnFollowing.classList.remove('active');
                 container.classList.add('feed-mode-global');
                 container.classList.remove('feed-mode-following');
 
@@ -604,6 +652,128 @@
                     lastFeedFilter = { "kinds": [1, 6, 16, 20, 21, 22, 34235, 34236, 1301, 30023] };
                     activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); });
                 }
+            }
+        }
+
+        // ================= NIP-50 SEARCH LOGIC =================
+        let currentSearchScope = 'all';
+        let activeSearchHandle = null;
+
+        function setSearchScope(scope) {
+            currentSearchScope = scope;
+            document.querySelectorAll('.search-scope-btn').forEach(btn => {
+                btn.classList.toggle('ghost', btn.getAttribute('data-scope') !== scope);
+            });
+            let inp = document.getElementById('searchInput');
+            if (inp && inp.value.trim()) executeNetworkSearch();
+        }
+
+        function clearNetworkSearch() {
+            if (activeSearchHandle) { activeSearchHandle.cancel(); activeSearchHandle = null; }
+            let inp = document.getElementById('searchInput');
+            if (inp) inp.value = '';
+            let clearBtn = document.getElementById('searchClearBtn');
+            if (clearBtn) clearBtn.classList.add('hidden');
+            let profWrap = document.getElementById('searchProfilesWrap');
+            let profBox = document.getElementById('searchProfilesContainer');
+            let resBox = document.getElementById('searchResultsContainer');
+            let statusEl = document.getElementById('searchStatusText');
+            if (profWrap) profWrap.classList.add('hidden');
+            if (profBox) profBox.textContent = '';
+            if (resBox) resBox.textContent = '';
+            if (statusEl) statusEl.textContent = '[ Ready — queries NIP-50 relays in relevance order ]';
+        }
+
+        async function executeNetworkSearch() {
+            if (!window.NostrSearch) return;
+            let inp = document.getElementById('searchInput');
+            let raw = inp ? inp.value.trim() : '';
+            if (!raw) return;
+            if (activeSearchHandle) { activeSearchHandle.cancel(); activeSearchHandle = null; }
+
+            let clearBtn = document.getElementById('searchClearBtn');
+            let profWrap = document.getElementById('searchProfilesWrap');
+            let profBox = document.getElementById('searchProfilesContainer');
+            let resBox = document.getElementById('searchResultsContainer');
+            let statusEl = document.getElementById('searchStatusText');
+            if (clearBtn) clearBtn.classList.remove('hidden');
+            if (profWrap) profWrap.classList.add('hidden');
+            if (profBox) profBox.textContent = '';
+            if (resBox) resBox.textContent = '';
+            if (statusEl) statusEl.textContent = '[ Discovering NIP-50 search relays... ]';
+
+            let disc = await NostrSearch.discoverSearchRelays(RELAYS);
+            if (!disc.relays.length) {
+                if (statusEl) statusEl.textContent = '[ No NIP-50 search relays reachable ]';
+                return;
+            }
+            if (statusEl) statusEl.textContent = `[ Searching ${disc.relays.length} NIP-50 relay${disc.relays.length === 1 ? '' : 's'}... ]`;
+
+            activeSearchHandle = NostrSearch.runSearch({
+                query: raw,
+                scope: currentSearchScope,
+                limit: 40,
+                relays: disc.relays,
+                trustedRelays: disc.userMatched,
+                onProfile: function (ev) {
+                    if (profileResolver) profileResolver.absorb(ev);
+                    if (profWrap) profWrap.classList.remove('hidden');
+                    NostrSearch.renderProfileResult(profBox, ev);
+                },
+                onEvent: function (ev, meta) {
+                    if (meta && meta.replacedId) {
+                        let oldEl = document.getElementById('search-post-' + meta.replacedId);
+                        if (oldEl) oldEl.remove();
+                    }
+                    if (!profileCache[ev.pubkey]) requestProfileInfo(ev.pubkey);
+                    eventsCache[ev.id] = ev;
+                    if (window.NostrFeedCard && resBox) {
+                        window.NostrFeedCard.renderFeedCard(ev, null, {
+                            profileCache: profileCache,
+                            eventsCache: eventsCache,
+                            myBookmarks: myBookmarks,
+                            myFollowing: myFollowing,
+                            pubkey: currentUserPubkey,
+                            initMetrics: initMetrics,
+                            requestMetrics: requestMetrics,
+                            injectZapControls: injectZapControls,
+                            requestProfileInfo: requestProfileInfo,
+                            updateMetricsUI: updateMetricsUI,
+                            container: resBox,
+                            document: document,
+                            idPrefix: 'search-post-',
+                            preserveOrder: true
+                        });
+                    }
+                },
+                onStatus: function (st) {
+                    if (statusEl) statusEl.textContent = `[ Relays ${st.relaysAnswered}/${st.relaysQueried} · ${st.profiles} profile${st.profiles === 1 ? '' : 's'} · ${st.notes} result${st.notes === 1 ? '' : 's'} ]`;
+                },
+                onDone: function (done) {
+                    activeSearchHandle = null;
+                    if (!statusEl) return;
+                    if (done.profiles === 0 && done.notes === 0) {
+                        statusEl.textContent = `[ 0 matches across ${done.relaysQueried} NIP-50 relay${done.relaysQueried === 1 ? '' : 's'} ]`;
+                    } else {
+                        statusEl.textContent = `[ Found ${done.profiles} profile${done.profiles === 1 ? '' : 's'} & ${done.notes} note${done.notes === 1 ? '' : 's'} across ${done.relaysQueried} NIP-50 relay${done.relaysQueried === 1 ? '' : 's'} (ranked by relevance) ]`;
+                    }
+                }
+            });
+        }
+
+        function initSearchQueryFromUrl() {
+            let inp = document.getElementById('searchInput');
+            if (inp) {
+                inp.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter') { e.preventDefault(); executeNetworkSearch(); }
+                });
+            }
+            let params = new URLSearchParams(window.location.search);
+            let q = params.get('q') || params.get('search') || '';
+            if (q && inp) {
+                inp.value = q;
+                switchTimeline('search');
+                executeNetworkSearch();
             }
         }
 
@@ -689,8 +859,8 @@
                 composerCard.classList.remove('hidden');
                 document.querySelectorAll('.edit-btn-' + currentUserPubkey).forEach(el => el.classList.remove('hidden'));
                 tabFollowing.classList.remove('hidden');
-                /* After logging in the timeline lands on FOLLOWING, not GLOBAL. */
-                if (activeTab !== 'following') switchTimeline('following');
+                /* After logging in the timeline lands on FOLLOWING, not GLOBAL (unless user is on SEARCH). */
+                if (activeTab !== 'following' && activeTab !== 'search') switchTimeline('following');
             },
             onLoggedOut: () => {
                 composerCard.classList.add('hidden');
@@ -761,22 +931,18 @@
 
         async function toggleBookmark(eventId) {
             if (!currentUserPubkey || !window.nostr) return alert('> ERROR: Not logged in!');
+            if (!NostrSets.gate.ready('bookmarks')) return alert(NostrSets.gate.needsAuth('bookmarks') ? '> WAIT: Relay requires NIP-42 AUTH before loading your bookmarks.' : '> WAIT: Your bookmark list is still loading from the relays.');
             let isBookmarked = myBookmarks.has(eventId);
-            
-            let tags = [["d", "bookmark"]];
-            if (myBookmarkEvent) {
-                myBookmarkEvent.tags.forEach(t => { if (t[0] !== 'e' || (t[0] === 'e' && t[1] !== eventId)) tags.push(t); });
-            }
-            if (!isBookmarked) { tags.push(["e", eventId]); myBookmarks.add(eventId); } 
-            else { myBookmarks.delete(eventId); }
-            
-            let rawEvent = { kind: 30003, created_at: Math.floor(Date.now() / 1000), tags: tags, content: "", pubkey: currentUserPubkey };
+            let next = myBookmarkStore.edit({ tag: 'e', value: eventId, add: !isBookmarked });
+            let rawEvent = { kind: NostrSets.KIND_BOOKMARKS, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
             try {
                 let signedEvent = await window.nostr.signEvent(rawEvent);
-                myBookmarkEvent = signedEvent;
+                myBookmarkStore.commit(signedEvent);
+                if (!isBookmarked) myBookmarks.add(eventId); else myBookmarks.delete(eventId);
                 activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); });
-                let btn = document.getElementById(`bm-btn-${eventId}`);
-                if (btn) btn.textContent = !isBookmarked ? '[b] saved' : '[b] save';
+                document.querySelectorAll(`.bookmark-btn[data-id="${eventId}"]`).forEach(btn => {
+                    btn.textContent = !isBookmarked ? '[b] saved' : '[b] save';
+                });
             } catch (e) { alert('> ERROR: Failed to sign bookmark event.'); }
         }
 
@@ -793,10 +959,21 @@
             if (!currentUserPubkey) return;
             RELAYS.forEach(url => {
                 let sock = new WebSocket(url);
-                sock.onopen = () => sock.send(JSON.stringify(["REQ", "my-data", {kinds:[0, 3, 30003], authors:[currentUserPubkey]}]));
+                sock.onopen = () => sock.send(JSON.stringify(["REQ", "my-data", {kinds:[0, 3, 10002, 10003, 10063, 30003], authors:[currentUserPubkey]}]));
                 sock.onmessage = (e) => {
                     let d = JSON.parse(e.data);
-                    if (d[0] === "EVENT" && d[2]) {
+                    if (d[0] === "EOSE") {
+                        if (window.NostrSets) NostrSets.gate.eose(d[1], d[2]);
+                        /* A one-shot fetch: one extra socket per relay stayed open for
+                           the life of the tab. */
+                        try { sock.send(JSON.stringify(["CLOSE", d[1]])); sock.close(); } catch (err) {}
+                        return;
+                    }
+                    if (d[0] === "EVENT" && d[2] && (!window.NostrGuard || NostrGuard.isEvent(d[2]))) {
+                        if ((d[2].kind === 10002 || d[2].kind === 10063) && d[2].pubkey === currentUserPubkey && window.NostrGuard) {
+                            NostrGuard.applyNetworkPrefs(d[2], currentUserPubkey, localStorage);
+                            if (d[2].kind === 10002 && outboxRouter) outboxRouter.absorb(d[2], { allowLocal: true });
+                        }
                         if (d[2].kind === 0) {
                             try {
                                 let meta = JSON.parse(d[2].content);
@@ -811,31 +988,36 @@
                                 updatePostUI(currentUserPubkey);
                             } catch(err){}
                         }
-                        if (d[2].kind === 30003) {
-                            if (!myBookmarkEvent || d[2].created_at > myBookmarkEvent.created_at) {
-                                myBookmarkEvent = d[2];
+                        if (NostrSets.isBookmarkList(d[2]) && d[2].pubkey === currentUserPubkey) {
+                            NostrSets.gate.mark('bookmarks');
+                            let bm = myBookmarkStore.absorb(d[2], currentUserPubkey);
+                            if (bm.changed) {
                                 myBookmarks.clear();
-                                d[2].tags.forEach(t => { if (t[0] === 'e') myBookmarks.add(t[1]); });
+                                bm.ids.forEach(id => myBookmarks.add(id));
                                 document.querySelectorAll('.bookmark-btn').forEach(btn => {
                                     let id = btn.getAttribute('data-id');
                                     btn.textContent = myBookmarks.has(id) ? '[b] saved' : '[b] save';
                                 });
                             }
                         }
-                        if (d[2].kind === 3) {
-                            if (!myContactEvent || d[2].created_at > myContactEvent.created_at) {
+                        if (d[2].kind === 3 && d[2].pubkey === currentUserPubkey) {
+                            if (NostrSets.isNewer(d[2], myContactEvent)) {
                                 myContactEvent = d[2];
-                                let followingBefore = myFollowing.size;
-                                d[2].tags.forEach(t => { if (t[0] === 'p') myFollowing.add(t[1]); });
+                                /* The newest contact list REPLACES the set. A union kept
+                                   every account ever unfollowed (and whatever an older
+                                   copy in localStorage held) in the following feed. */
+                                let next = new Set();
+                                d[2].tags.forEach(t => { if (t[0] === 'p' && NostrGuard.isHex64(t[1])) next.add(t[1]); });
+                                let gained = Array.from(next).some(pk => !myFollowing.has(pk));
+                                myFollowing.clear(); next.forEach(pk => myFollowing.add(pk));
                                 localStorage.setItem('phosphor_following', JSON.stringify(Array.from(myFollowing)));
                                 document.querySelectorAll('.t-feed-card').forEach(card => {
-                                    let author = card.dataset.author;
-                                    if (myFollowing.has(author)) card.classList.add('is-followed');
+                                    card.classList.toggle('is-followed', myFollowing.has(card.dataset.author));
                                 });
-                                // The following list just grew AFTER the timeline socket
+                                // The following list gained accounts AFTER the timeline socket
                                 // opened: ask for feed-following again so notes from the
                                 // followed accounts load too (before, the feed looked empty).
-                                if (myFollowing.size > followingBefore) refollowFeed();
+                                if (gained) refollowFeed();
                             }
                         }
                     }
@@ -867,6 +1049,21 @@
         function closeEditModal() { editModal.style.display = 'none'; editTargetEvent = null; }
 
         function openRelayModal() {
+            if (window.NostrOutbox && typeof NostrOutbox.renderRelayModal === 'function') {
+                NostrOutbox.renderRelayModal(relayListContainer, {
+                    relays: RELAYS,
+                    extraRelays: outboxRouter ? outboxRouter.extraUrls() : [],
+                    statusMap: relayStatusMap,
+                    userPubkey: currentUserPubkey,
+                    canEdit: !!(currentUserPubkey && window.nostr && window.nostr.signEvent),
+                    outbox: outboxRouter,
+                    sockets: activeSockets,
+                    storage: localStorage,
+                    sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null
+                });
+                relayModal.style.display = 'flex';
+                return;
+            }
             let htmlContent = "";
             RELAYS.forEach(url => {
                 let isOnline = relayStatusMap[url] === true;
@@ -881,14 +1078,11 @@
 
         function updateMetricsUI(id) {
             let m = metricsCache[id];
-            let er = document.getElementById(`metric-replies-${id}`);
-            let et = document.getElementById(`metric-reposts-${id}`);
-            let el = document.getElementById(`metric-likes-${id}`);
-            let ez = document.getElementById(`metric-zaps-${id}`);
-            if(er) er.textContent = m.replies;
-            if(et) et.textContent = m.reposts;
-            if(el) el.textContent = m.likes;
-            if(ez) ez.textContent = m.zapSats;
+            if (!m) return;
+            document.querySelectorAll(`[id="metric-replies-${id}"]`).forEach(el => { el.textContent = m.replies; });
+            document.querySelectorAll(`[id="metric-reposts-${id}"]`).forEach(el => { el.textContent = m.reposts; });
+            document.querySelectorAll(`[id="metric-likes-${id}"]`).forEach(el => { el.textContent = m.likes; });
+            document.querySelectorAll(`[id="metric-zaps-${id}"]`).forEach(el => { el.textContent = m.zapSats; });
             // Apply the "already liked" mark to the button just drawn.
             // updateMetricsUI() runs right after each card is inserted, so this is
             // the spot: relay state may arrive BEFORE the card exists (that used to
@@ -1047,20 +1241,7 @@
             return window.NostrPulseEvent ? NostrPulseEvent.isExpired(ev) : false;
         }
 
-        function zapSatsFromEvent(ev) {
-            // NIP-57 zap receipt (kind 9735): description tag holds the zap request JSON,
-            // whose amount tag is in msats. Fallback 0 if unparseable.
-            if (!ev.tags) return 0;
-            const descTag = ev.tags.find(t => t[0] === 'description');
-            if (descTag && descTag[1]) {
-                try {
-                    const zr = JSON.parse(descTag[1]);
-                    const amtTag = zr.tags && zr.tags.find(t => t[0] === 'amount');
-                    if (amtTag && amtTag[1]) return Math.max(1, Math.round(parseInt(amtTag[1], 10) / 1000));
-                } catch (e) {}
-            }
-            return 0;
-        }
+        function zapSatsFromEvent(ev) { return window.NostrGuard ? NostrGuard.zapSats(ev) : 0; }
 
         function revealZapButtons(pubkey) {
             const meta = zapMetaFor(pubkey);
@@ -1119,6 +1300,7 @@
                 const body = await res.json();
                 if (body.status === 'ERROR') throw new Error(body.reason || 'LNURL error');
                 if (!body.pr) throw new Error('No bolt11 invoice returned.');
+                if (window.NostrGuard && NostrGuard.bolt11Msats(body.pr) !== amountMsats) throw new Error('Invoice amount does not match the zap.');
                 // 4) Pay via WebLN, else fall back to copying the invoice
                 if (window.webln && typeof window.webln.sendPayment === 'function') {
                     await window.webln.sendPayment(body.pr);
@@ -1145,7 +1327,7 @@
                 let socket = window.NostrRelay.connectRelay({
                     url: url,
                     pool: relayPool,
-                    sign: (window.nostr && window.nostr.signEvent) ? (tpl) => window.nostr.signEvent(tpl) : null,
+                    sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
                     onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
                     onOpen: function(socket) {
                     /* A profile request may have been made before this relay was
@@ -1166,9 +1348,10 @@
                     onMessage: function(event) {
                     try {
                         let data = JSON.parse(event.data);
+                        if (data[0] === "EOSE" && window.NostrSets) NostrSets.gate.eose(data[1], data[2]);
                         if (window.NostrCount && window.NostrCount.handleMessage(data)) return;
                         if (data[0] === "EVENT" && data[2]) {
-                            let ev = data[2];
+                            let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
                             if (isExpiredEvent(ev)) return;
                             // NIP-56: a report is not content to display. Only the
                             // user's OWN reports are recorded, so "already reported"
@@ -1179,7 +1362,10 @@
                                 return;
                             }
                             if (ev.kind === 5) {
-                                ev.tags.forEach(t => { if (t[0] === 'e') { let oldCard = document.getElementById(`post-${t[1]}`); if (oldCard) oldCard.remove(); } });
+                                NostrGuard.deletableIds(ev, id => eventsCache[id]).forEach(id => {
+                                    let oldCard = document.getElementById(`post-${id}`); if (oldCard) oldCard.remove();
+                                    let oldSearch = document.getElementById(`search-post-${id}`); if (oldSearch) oldSearch.remove();
+                                });
                                 return;
                             }
                             if (ev.kind === 0) {
@@ -1194,7 +1380,7 @@
                                     if (!metricsCache[targetId].processed.has(ev.id)) {
                                         metricsCache[targetId].processed.add(ev.id);
                                         if (ev.kind === 1 && !(window.NostrCount && window.NostrCount.isCountSourced(targetId,'replies'))) metricsCache[targetId].replies++;
-                                        if (ev.kind === 6 || ev.kind === 16 && !(window.NostrCount && window.NostrCount.isCountSourced(targetId,'reposts'))) metricsCache[targetId].reposts++;
+                                        if ((ev.kind === 6 || ev.kind === 16) && !(window.NostrCount && window.NostrCount.isCountSourced(targetId,'reposts'))) metricsCache[targetId].reposts++;
                                         if (ev.kind === 7 && !(window.NostrCount && window.NostrCount.isCountSourced(targetId,'likes'))) metricsCache[targetId].likes++;
                                         if (ev.kind === 9735) metricsCache[targetId].zapSats += zapSatsFromEvent(ev);
                                         updateMetricsUI(targetId);
@@ -1236,14 +1422,19 @@
                                 }
                             } 
                             else if (ev.kind === 6 || ev.kind === 16) {
-                                try {
-                                    let innerEv = JSON.parse(ev.content);
-                                    if (innerEv && innerEv.id) {
+                                /* The reposted event is JSON inside content: no relay
+                                   checked it, so it is drawn only once its own signature
+                                   holds. The outer event is cached too, because the card
+                                   is keyed by the repost id and pagination reads it. */
+                                let innerEv = window.NostrGuard ? NostrGuard.repostTarget(ev) : null;
+                                if (innerEv) {
+                                    NostrGuard.verify(innerEv).then(ok => {
+                                        if (!ok) return;
                                         if (!profileCache[innerEv.pubkey]) requestProfileInfo(innerEv.pubkey);
                                         if (!profileCache[ev.pubkey]) requestProfileInfo(ev.pubkey);
-                                        eventsCache[innerEv.id] = innerEv; renderPost(innerEv, ev); 
-                                    }
-                                } catch(e) {}
+                                        eventsCache[ev.id] = ev; eventsCache[innerEv.id] = innerEv; renderPost(innerEv, ev);
+                                    });
+                                }
                             }
                         }
                     } catch (err) {}
@@ -1329,6 +1520,7 @@ function renderPost(ev, repostEv = null) {
                         sentCount++; 
                     } 
                 });
+                if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS });
                 
                 alert(`> SUCCESS: Broadcasted to ${sentCount} relays!`);
                 postContentInput.value = ''; 
@@ -1346,13 +1538,15 @@ function renderPost(ev, repostEv = null) {
             if (!quoteTargetEvent) return;
             if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
 
-            let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [["e", quoteTargetEvent.id, "", "quote"], ["p", quoteTargetEvent.pubkey, ""], ["client", "Phosphor"]], content: `${quoteText}\n\nnostr:${quoteTargetEvent.id}`, pubkey: currentUserPubkey };
+            let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
+            let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
             rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
             try {
                 sendQuoteBtn.textContent = '> SIGNING...';
                 let signedEvent = await window.nostr.signEvent(rawEvent);
                 let sentCount = 0;
                 activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } });
+                if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS });
                 alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`);
                 closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE';
                 eventsCache[signedEvent.id] = signedEvent; renderPost(signedEvent);

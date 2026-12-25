@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Phosphor - Profile</title>
     
     <meta name="description" content="Phosphor Profile - Decentralized identity on the Nostr network.">
@@ -39,12 +39,12 @@
     </style>
     <!-- YouTube links inside notes become video players. The rules live in one
          file; pages only use them. See the note in that file. -->
-    <script src="/assets/nostr-embed.js?v=20261017i"></script>
+    <script src="/assets/nostr-embed.js?v=20261225b"></script>
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
-    <script src="/assets/nostr-media-event.js?v=20261017i"></script>
+    <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261017i"></script>
+    <script src="/assets/nostr-note.js?v=20261225b"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -56,24 +56,27 @@
     <script src="/assets/nostr-like.js?v=20261017i"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person shows up as "Node_3B4A". Rules live in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261116b"></script>
+    <script src="/assets/nostr-profile.js?v=20261225b"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261116a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261116a"></script>
+    <script src="/assets/nostr-auth.js?v=20261225b"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
+    <script src="/assets/nostr-guard.js?v=20261225b"></script>
+    <script src="/assets/nostr-sets.js?v=20261225c"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261116a"></script>
+    <script src="/assets/nostr-session.js?v=20261225b"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
     <script src="/assets/nostr-login.js?v=20261116a"></script>
     <!-- Reach posts older than the newest 100. -->
-    <script src="/assets/nostr-paginate.js?v=20261116a"></script>
+    <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261116a"></script>
+    <script src="/assets/nostr-relay.js?v=20261225b"></script>
+    <script src="/assets/nostr-outbox.js?v=20261225c"></script>
     <!-- Pure card helpers: tag reading, JSON payload, linkify, pace maths. -->
     <script src="/assets/nostr-card.js?v=20261116a"></script>
 </head>
@@ -122,7 +125,7 @@
                         <button class="t-btn t-btn-sm" onclick="sendProfileZap(10000)" title="Send 10,000 sats">[⚡10K]</button>
                     </span>
                 </div>
-                <div id="profileWebsite" class="hidden">🔗 <a href="#" id="webLink" target="_blank" class="text-success" style="text-decoration:none;"></a></div>
+                <div id="profileWebsite" class="hidden">🔗 <a href="#" id="webLink" target="_blank" rel="noopener noreferrer" class="text-success" style="text-decoration:none;"></a></div>
                 <div id="profileNip05Container"><strong>NIP-05:</strong> -</div>
             </div>
 
@@ -354,7 +357,7 @@
                the other handle shape; normalise before reading it. */
             if (cached && window.NostrProfile) cached = window.NostrProfile.normalizeCached(cached, pubkey);
             if (cached) {
-                followingProfilesCache[pubkey] = { name: cached.name, handle: cached.handle, picture: cached.picture, lud16: cached.lud16 || null, lud06: cached.lud06 || null, pending: false };
+                followingProfilesCache[pubkey] = { name: cached.name, handle: cached.handle, picture: cached.picture, nip05: cached.nip05 || null, lud16: cached.lud16 || null, lud06: cached.lud06 || null, pending: false };
                 revealZapButtons(pubkey);
                 if (followingModal.style.display === 'flex') renderFollowingListUI();
                 if (followersModal.style.display === 'flex') renderFollowersListUI();
@@ -419,29 +422,32 @@
             setLoadMoreNote('[ asking relays for older posts... ]');
             let heldBefore = userEventsList.length;
             let shownBefore = currentDisplayLimit;
-            let req = JSON.stringify(["REQ", "posts-older-" + Math.random().toString(36).slice(2), filter]);
+            let sub = "posts-older-" + Math.random().toString(36).slice(2);
+            let req = JSON.stringify(["REQ", sub, filter]);
             open.forEach(s => { try { s.send(req); } catch (e) {} });
-            /* A silent relay must not leave the button stuck forever. */
-            setTimeout(function () {
+            /* NIP-67: finish on EOSE, close one-shot sub, and use ["finish"]/["more"]/["auth"]
+               so an exact-cap batch marked ["finish"] needs no extra empty round-trip. */
+            window.NostrPaginate.awaitEose(open, sub, { timeoutMs: 4000 }, function (summary) {
                 paginating = false;
                 let gained = userEventsList.length - heldBefore;
                 if (gained > 0) {
                     /* Newly fetched posts are older than everything on screen, so the
                        render limit has to grow past them or they stay invisible. */
                     currentDisplayLimit = Math.max(shownBefore + gained, currentDisplayLimit + 10);
+                    if (summary && summary.allFinish && !summary.anyAuth) relaysExhausted = true;
                     renderChronologicalFeed();
-                    setLoadMoreNote('[ ' + gained + ' older ' + (gained === 1 ? 'post' : 'posts') + ' loaded ]');
+                    setLoadMoreNote(window.NostrPaginate.formatNote(gained, 'post', 'posts', summary, '[ no relay had anything older ]'));
                 } else {
-                    relaysExhausted = true;
-                    setLoadMoreNote('[ no relay had anything older ]');
+                    if (!(summary && summary.anyMore)) relaysExhausted = true;
+                    setLoadMoreNote(window.NostrPaginate.formatNote(0, 'post', 'posts', summary, '[ no relay had anything older ]'));
                     updateLoadMoreVisibility();
                 }
-            }, 4000);
+            });
         }
 
         let currentDisplayLimit = 10; let debounceTimer = null;
         let targetFollowingPubkeys = []; let targetFollowersPubkeys = []; let targetMutedPubkeys = [];
-        let myFollowingPubkeys = []; let myMutedPubkeys = []; let myMuteEvent = null;
+        let myFollowingPubkeys = []; let myMutedPubkeys = []; let myMuteEvent = null; let myContactEvent = null;
         let followingProfilesCache = {}; let metricsCache = {}; let pendingMetricsIds = new Set(); let metricsTimeout = null;
 
         /* This page fills name/avatar/handle WHILE DRAWING a card (not through a
@@ -449,29 +455,39 @@
            note has been fetched — so it would always be empty. The quote module
            calls updatePostUI(pubkey) right after mounting its card; the function
            below serves it, using this page's own caches. */
+        /* Cards of a repost carry the REPOSTED note's id on their buttons, but the
+           list only holds the kind 6/16 wrapper. */
+        function findUserEvent(id) {
+            for (const e of userEventsList) {
+                if (e.id === id) return e;
+                if ((e.kind === 6 || e.kind === 16) && window.NostrGuard) { let t = NostrGuard.repostTarget(e); if (t && t.id === id) return t; }
+            }
+            return null;
+        }
         function updatePostUI(pubkey) {
-            let info = followingProfilesCache[pubkey] || profileCache[pubkey];
+            let info = followingProfilesCache[pubkey];
             if (!info || info.pending) return;
             document.querySelectorAll(`.author-${pubkey}`).forEach(el => { el.textContent = info.name; });
             document.querySelectorAll(`.handle-${pubkey}`).forEach(el => { if (info.handle) el.textContent = info.handle; if (window.NostrNip05) window.NostrNip05.applyTo(el, info.nip05, pubkey); });
             document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) el.innerHTML = `<img src="${escapeHtml(info.picture)}" alt="Avatar">`; });
         }
         let repostedEvents = new Set();
-        let myBookmarks = new Set(); let myBookmarkEvent = null;
+        let myBookmarks = new Set(); let myBookmarkStore = window.NostrSets ? NostrSets.createBookmarkStore() : null;
 
         const relayStatusBtn = document.getElementById('relayStatusBtn'); const navLoginBtn = document.getElementById('navLoginBtn'); const navUnlockBtn = document.getElementById('navUnlockBtn'); const navBookmarkBtn = document.getElementById('navBookmarkBtn'); const navNotifBtn = document.getElementById('navNotifBtn'); const logoutBtn = document.getElementById('logoutBtn'); const profileName = document.getElementById('profileName'); const profileHandle = document.getElementById('profileHandle'); const profilePubkeyDisplay = document.getElementById('profilePubkeyDisplay'); const profileBio = document.getElementById('profileBio'); const profileAvatarBox = document.getElementById('profileAvatarBox'); const profileBannerBox = document.getElementById('profileBannerBox'); const profileLightning = document.getElementById('profileLightning'); const lndText = document.getElementById('lndText'); const profileWebsite = document.getElementById('profileWebsite'); const webLink = document.getElementById('webLink'); const profileNip05Container = document.getElementById('profileNip05Container'); const userPostsContainer = document.getElementById('user-posts-container'); const loadMoreBtn = document.getElementById('loadMoreBtn'); const broadcastProfileBtn = document.getElementById('broadcastProfileBtn'); const shareProfileBtn = document.getElementById('shareProfileBtn'); const muteBtn = document.getElementById('muteBtn'); const followBtn = document.getElementById('followBtn'); const followingCountText = document.getElementById('followingCountText'); const followersCountText = document.getElementById('followersCountText'); const mutedCountText = document.getElementById('mutedCountText'); const quoteModal = document.getElementById('quoteModal'); const quoteTargetPreview = document.getElementById('quoteTargetPreview'); const quoteContentInput = document.getElementById('quoteContentInput'); const sendQuoteBtn = document.getElementById('sendQuoteBtn'); const uploadQuoteMediaBtn = document.getElementById('uploadQuoteMediaBtn'); const quoteMediaUploadInput = document.getElementById('quoteMediaUploadInput'); const editModal = document.getElementById('editModal'); const editContentInput = document.getElementById('editContentInput'); const sendEditBtn = document.getElementById('sendEditBtn'); const relayModal = document.getElementById('relayModal'); const relayListContainer = document.getElementById('relayListContainer'); const followingModal = document.getElementById('followingModal'); const followingListContainer = document.getElementById('followingListContainer'); const modalFollowingCount = document.getElementById('modalFollowingCount'); const followersModal = document.getElementById('followersModal'); const followersListContainer = document.getElementById('followersListContainer'); const modalFollowersCount = document.getElementById('modalFollowersCount'); const mutedModal = document.getElementById('mutedModal'); const mutedListContainer = document.getElementById('mutedListContainer'); const modalMutedCount = document.getElementById('modalMutedCount'); const rawModal = document.getElementById('rawModal'); const rawEventContent = document.getElementById('rawEventContent');
         let activeSockets = [];
+        let outboxRouter = window.NostrOutbox ? NostrOutbox.createOutbox({ getSockets: () => activeSockets }) : null;
 
         async function loadConfig() {
             try {
                 await initDB(); 
                 let res = await fetch('config.json'); let config = await res.json();
                 let savedRelays = localStorage.getItem('phosphor_user_relays'); let savedBlossom = localStorage.getItem('phosphor_user_blossom');
-                RELAYS = savedRelays ? JSON.parse(savedRelays) : (config.relays || []);
+                RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay');
                 /* Optional override; an empty array turns profile indexes off. */
                 if (Array.isArray(config.profile_relays)) PROFILE_RELAYS = config.profile_relays.slice();
                 if (window.NostrNote) window.NostrNote.setRelays(RELAYS);
-                BLOSSOM_SERVERS = savedBlossom ? JSON.parse(savedBlossom) : (config.blossom_servers || []);
+                BLOSSOM_SERVERS = NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom');
                 await checkLocalSessions(); initProfile();
             } catch (e) { alert("> ERROR: Missing config.json"); }
         }
@@ -559,13 +575,12 @@
 
         async function toggleBookmark(eventId) {
             if (!currentUserPubkey || !window.nostr) return alert('> ERROR: Not logged in!');
+            if (!NostrSets.gate.ready('bookmarks')) return alert(NostrSets.gate.needsAuth('bookmarks') ? '> WAIT: Relay requires NIP-42 AUTH before loading your bookmarks.' : '> WAIT: Your bookmark list is still loading from the relays.');
             let isBookmarked = myBookmarks.has(eventId);
-            let tags = [["d", "bookmark"]];
-            if (myBookmarkEvent) myBookmarkEvent.tags.forEach(t => { if (t[0] !== 'e' || (t[0] === 'e' && t[1] !== eventId)) tags.push(t); });
-            if (!isBookmarked) { tags.push(["e", eventId]); myBookmarks.add(eventId); } else { myBookmarks.delete(eventId); }
-            let rawEvent = { kind: 30003, created_at: Math.floor(Date.now() / 1000), tags: tags, content: "", pubkey: currentUserPubkey };
+            let next = myBookmarkStore.edit({ tag: 'e', value: eventId, add: !isBookmarked });
+            let rawEvent = { kind: NostrSets.KIND_BOOKMARKS, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
             try {
-                let signedEvent = await window.nostr.signEvent(rawEvent); myBookmarkEvent = signedEvent;
+                let signedEvent = await window.nostr.signEvent(rawEvent); myBookmarkStore.commit(signedEvent); if (!isBookmarked) myBookmarks.add(eventId); else myBookmarks.delete(eventId);
                 activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); });
                 let btn = document.getElementById(`bm-btn-${eventId}`); if (btn) btn.textContent = myBookmarks.has(eventId) ? '[b] saved' : '[b] save';
             } catch (e) { alert('> ERROR: Failed to sign bookmark event.'); }
@@ -614,20 +629,37 @@
 
         function timeAgo(unixTimestamp) { return window.NostrUtil.timeAgo(unixTimestamp); }
         function openLightbox(imgSrc) { return window.NostrUtil.openLightbox(imgSrc); }
-        function openRawModal(eventId) { let ev = userEventsList.find(e => e.id === eventId); if (ev) { rawEventContent.textContent = JSON.stringify(ev, null, 2); rawModal.style.display = 'flex'; } }
+        function openRawModal(eventId) { let ev = findUserEvent(eventId); if (ev) { rawEventContent.textContent = JSON.stringify(ev, null, 2); rawModal.style.display = 'flex'; } }
         function closeRawModal() { rawModal.style.display = 'none'; }
         function openQuoteModal(eventId) {
             if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in! Login to quote.'); return; }
-            let ev = userEventsList.find(e => e.id === eventId); if (!ev) return;
+            let ev = findUserEvent(eventId); if (!ev) return;
             quoteTargetEvent = ev; quoteTargetPreview.textContent = ev.content.length > 150 ? ev.content.substring(0, 150) + "..." : ev.content; quoteContentInput.value = ""; quoteModal.style.display = 'flex';
         }
         function closeQuoteModal() { quoteModal.style.display = 'none'; quoteTargetEvent = null; }
         function openEditModal(eventId) {
-            if (!currentUserPubkey || !window.nostr) return; let ev = userEventsList.find(e => e.id === eventId); if (!ev) return;
+            if (!currentUserPubkey || !window.nostr) return; let ev = findUserEvent(eventId); if (!ev) return;
             editTargetEvent = ev; editContentInput.value = ev.content; editModal.style.display = 'flex';
         }
         function closeEditModal() { editModal.style.display = 'none'; editTargetEvent = null; }
-        function openRelayModal() { let htmlContent = ""; RELAYS.forEach(url => { let isOnline = relayStatusMap[url] === true; let statusBadge = isOnline ? '<span class="text-success">[ONLINE]</span>' : '<span class="text-danger">[OFFLINE]</span>'; htmlContent += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><span>${escapeHtml(url)}</span> ${statusBadge}</div>`; }); relayListContainer.innerHTML = htmlContent; relayModal.style.display = 'flex'; }
+        function openRelayModal() {
+            if (window.NostrOutbox && NostrOutbox.renderRelayModal) {
+                NostrOutbox.renderRelayModal(relayListContainer, {
+                    relays: RELAYS,
+                    extraRelays: outboxRouter ? outboxRouter.extraUrls() : [],
+                    statusMap: relayStatusMap,
+                    userPubkey: currentUserPubkey,
+                    canEdit: !!(currentUserPubkey && window.nostr && window.nostr.signEvent),
+                    outbox: outboxRouter,
+                    sockets: activeSockets,
+                    storage: localStorage,
+                    sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null
+                });
+                relayModal.style.display = 'flex';
+                return;
+            }
+            let htmlContent = ""; RELAYS.forEach(url => { let isOnline = relayStatusMap[url] === true; let statusBadge = isOnline ? '<span class="text-success">[ONLINE]</span>' : '<span class="text-danger">[OFFLINE]</span>'; htmlContent += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><span>${escapeHtml(url)}</span> ${statusBadge}</div>`; }); relayListContainer.innerHTML = htmlContent; relayModal.style.display = 'flex';
+        }
         function closeRelayModal() { relayModal.style.display = 'none'; }
         function openFollowingModal() { renderFollowingListUI(); followingModal.style.display = 'flex'; }
         function closeFollowingModal() { followingModal.style.display = 'none'; }
@@ -649,7 +681,7 @@
         }
 
         function initMetrics(id) { if (!metricsCache[id]) metricsCache[id] = { replies: 0, reposts: 0, likes: 0, zapSats: 0, processed: new Set() }; }
-        function updateMetricsUI(id) { let m = metricsCache[id]; let er = document.getElementById(`metric-replies-${id}`); let et = document.getElementById(`metric-reposts-${id}`); let el = document.getElementById(`metric-likes-${id}`); let ez = document.getElementById(`metric-zaps-${id}`); if(er) er.textContent = m.replies; if(et) et.textContent = m.reposts; if(el) el.textContent = m.likes; if(ez) ez.textContent = m.zapSats; if (window.NostrLike) window.NostrLike.applyState(id); }
+        function updateMetricsUI(id) { let m = metricsCache[id]; if (!m) return; let er = document.getElementById(`metric-replies-${id}`); let et = document.getElementById(`metric-reposts-${id}`); let el = document.getElementById(`metric-likes-${id}`); let ez = document.getElementById(`metric-zaps-${id}`); if(er) er.textContent = m.replies; if(et) et.textContent = m.reposts; if(el) el.textContent = m.likes; if(ez) ez.textContent = m.zapSats; if (window.NostrLike) window.NostrLike.applyState(id); }
         function requestMetrics(eventId) { window.NostrCount.requestMetrics(eventId); }
         // Counters use NIP-45 COUNT: assets/nostr-count.js owns the batching,
         // the per-relay merge (maximum, never a sum) and the fallback to the
@@ -662,7 +694,7 @@
         });
 
         async function likeEvent(eventId) {
-            let ev = userEventsList.find(e => e.id === eventId); if (!ev) return;
+            let ev = findUserEvent(eventId); if (!ev) return;
             if (!window.NostrLike) return alert('> ERROR: assets/nostr-like.js failed to load.');
             await window.NostrLike.toggle(eventId, ev.pubkey);
         }
@@ -678,7 +710,7 @@
         }
 
         async function repostEvent(eventId) {
-            let ev = userEventsList.find(e => e.id === eventId); if (!ev) return;
+            let ev = findUserEvent(eventId); if (!ev) return;
             if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
             if (repostedEvents.has(eventId)) { alert('> ERROR: You have already reposted this event.'); return; }
             if (!confirm('> Repost this content to your timeline?')) return;
@@ -687,20 +719,24 @@
         }
 
         async function toggleFollow() {
-            if (!currentUserPubkey || !window.nostr) return; followBtn.textContent = '...'; 
-            let isFollowing = myFollowingPubkeys.includes(targetPubkey); let newFollowing = [...myFollowingPubkeys];
-            if (isFollowing) { newFollowing = newFollowing.filter(pk => pk !== targetPubkey); } else { if (!newFollowing.includes(targetPubkey)) newFollowing.push(targetPubkey); }
-            let tags = newFollowing.map(pk => ["p", pk]); let rawEvent = { kind: 3, created_at: Math.floor(Date.now() / 1000), tags: tags, content: "", pubkey: currentUserPubkey };
-            try { let signedEvent = await window.nostr.signEvent(rawEvent); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); myFollowingPubkeys = newFollowing; followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; alert(`> SUCCESS: Network contact list updated!`); } catch(e) { followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; }
+            if (!currentUserPubkey || !window.nostr) return;
+            if (!NostrSets.gate.ready('contacts')) return alert('> WAIT: Your follow list is still loading from the relays.');
+            followBtn.textContent = '...';
+            let isFollowing = myFollowingPubkeys.includes(targetPubkey);
+            let next = NostrSets.editList(myContactEvent, { kind: 3, tag: 'p', value: targetPubkey, add: !isFollowing });
+            let newFollowing = next.tags.filter(t => t[0] === 'p').map(t => t[1]);
+            let rawEvent = { kind: 3, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
+            try { let signedEvent = await window.nostr.signEvent(rawEvent); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); myContactEvent = signedEvent; myFollowingPubkeys = newFollowing; followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; alert(`> SUCCESS: Network contact list updated!`); } catch(e) { followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; }
         }
 
         async function toggleMute() {
-            if (!currentUserPubkey || !window.nostr) return; muteBtn.textContent = '...'; 
-            let isMuted = myMutedPubkeys.includes(targetPubkey); let tags = [];
-            if (myMuteEvent) { myMuteEvent.tags.forEach(t => { if (t[0] !== 'p' || t[1] !== targetPubkey) { tags.push(t); } }); }
-            if (!isMuted) { tags.push(["p", targetPubkey]); myMutedPubkeys.push(targetPubkey); } else { myMutedPubkeys = myMutedPubkeys.filter(pk => pk !== targetPubkey); }
-            let rawEvent = { kind: 10000, created_at: Math.floor(Date.now() / 1000), tags: tags, content: "", pubkey: currentUserPubkey };
-            try { let signedEvent = await window.nostr.signEvent(rawEvent); myMuteEvent = signedEvent; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; if (myMutedPubkeys.includes(targetPubkey)) { muteBtn.classList.remove('danger'); } else { muteBtn.classList.add('danger'); } alert(`> SUCCESS: Mute list network metadata updated!`); } catch(e) { muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; }
+            if (!currentUserPubkey || !window.nostr) return;
+            if (!NostrSets.gate.ready('mutes')) return alert('> WAIT: Your mute list is still loading from the relays.');
+            muteBtn.textContent = '...';
+            let isMuted = myMutedPubkeys.includes(targetPubkey);
+            let next = NostrSets.editList(myMuteEvent, { kind: 10000, tag: 'p', value: targetPubkey, add: !isMuted });
+            let rawEvent = { kind: 10000, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
+            try { let signedEvent = await window.nostr.signEvent(rawEvent); myMuteEvent = signedEvent; myMutedPubkeys = next.tags.filter(t => t[0] === 'p').map(t => t[1]); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; if (myMutedPubkeys.includes(targetPubkey)) { muteBtn.classList.remove('danger'); } else { muteBtn.classList.add('danger'); } alert(`> SUCCESS: Mute list network metadata updated!`); } catch(e) { muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; }
         }
 
         // ---------- NIP-57 Zap pipeline (profile-level pilot) ----------
@@ -729,6 +765,7 @@
                 const body = await res.json();
                 if (body.status === 'ERROR') throw new Error(body.reason || 'LNURL error');
                 if (!body.pr) throw new Error('No bolt11 invoice returned.');
+                if (window.NostrGuard && NostrGuard.bolt11Msats(body.pr) !== amountMsats) throw new Error('Invoice amount does not match the zap.');
                 // 4) Pay via WebLN, or fall back to copying the invoice
                 if (window.webln && typeof window.webln.sendPayment === 'function') {
                     await window.webln.sendPayment(body.pr);
@@ -761,18 +798,7 @@
             return window.NostrPulseEvent ? NostrPulseEvent.isExpired(ev) : false;
         }
 
-        function zapSatsFromEvent(ev) {
-            if (!ev.tags) return 0;
-            const descTag = ev.tags.find(t => t[0] === 'description');
-            if (descTag && descTag[1]) {
-                try {
-                    const zr = JSON.parse(descTag[1]);
-                    const amtTag = zr.tags && zr.tags.find(t => t[0] === 'amount');
-                    if (amtTag && amtTag[1]) return Math.max(1, Math.round(parseInt(amtTag[1], 10) / 1000));
-                } catch (e) {}
-            }
-            return 0;
-        }
+        function zapSatsFromEvent(ev) { return window.NostrGuard ? NostrGuard.zapSats(ev) : 0; }
         function zapMetaFor(pubkey) {
             if (pubkey === targetPubkey && zapProfileMeta) return { kind: 0, content: zapProfileMeta.content };
             const info = followingProfilesCache[pubkey];
@@ -838,6 +864,7 @@
                 const body = await res.json();
                 if (body.status === 'ERROR') throw new Error(body.reason || 'LNURL error');
                 if (!body.pr) throw new Error('No bolt11 invoice returned.');
+                if (window.NostrGuard && NostrGuard.bolt11Msats(body.pr) !== amountMsats) throw new Error('Invoice amount does not match the zap.');
                 if (window.webln && typeof window.webln.sendPayment === 'function') {
                     await window.webln.sendPayment(body.pr);
                     alert(`> ⚡ ZAP SENT: ${sats} sats!`);
@@ -851,24 +878,151 @@
             }
         }
 
+        function sendTargetReqs(socket) {
+            socket.send(JSON.stringify(["REQ", "prof-" + Math.random(), { "kinds": [0], "authors": [targetPubkey], "limit": 1 }]));
+            socket.send(JSON.stringify(["REQ", "target-contacts-" + Math.random(), { "kinds": [3], "authors": [targetPubkey], "limit": 1 }]));
+            socket.send(JSON.stringify(["REQ", "target-mute-" + Math.random(), { "kinds": [10000], "authors": [targetPubkey], "limit": 1 }]));
+            socket.send(JSON.stringify(["REQ", "target-relays-" + Math.random(), { "kinds": [10002], "authors": [targetPubkey], "limit": 1 }]));
+            lastFeedFilter = { "kinds": [1, 6, 16, 20, 21, 22, 34235, 34236, 1301, 30023], "authors": [targetPubkey] };
+            socket.send(JSON.stringify(["REQ", "posts-" + Math.random(), Object.assign({}, lastFeedFilter, { "limit": 100 })]));
+            socket.send(JSON.stringify(["REQ", "target-followers-" + Math.random(), { "kinds": [3], "#p": [targetPubkey] }]));
+        }
+
+        function handleProfileRelayMessage(event) {
+            try {
+                let data = JSON.parse(event.data);
+                if (data[0] === "EOSE" && window.NostrSets) NostrSets.gate.eose(data[1], data[2]);
+                if (window.NostrCount && window.NostrCount.handleMessage(data)) return;
+                if (data[0] === "EVENT" && data[2]) {
+                    let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                    if (isExpiredEvent(ev)) return;
+                    if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
+                    if (ev.kind === 10002 && outboxRouter) {
+                        outboxRouter.absorb(ev, { allowLocal: ev.pubkey === currentUserPubkey }).then(() => {
+                            if (ev.pubkey === targetPubkey) expandTargetOutbox();
+                        });
+                    }
+
+                    if (ev.kind === 10000) {
+                        if (ev.pubkey === targetPubkey) {
+                            targetMutedPubkeys = []; ev.tags.forEach(t => { if (t[0] === 'p' && window.NostrGuard && NostrGuard.isHex64(t[1]) && !targetMutedPubkeys.includes(t[1])) targetMutedPubkeys.push(t[1]); }); mutedCountText.textContent = targetMutedPubkeys.length;
+                            if (targetMutedPubkeys.length > 0) targetMutedPubkeys.forEach(pk => requestProfileInfo(pk));
+                        }
+                        if (currentUserPubkey && ev.pubkey === currentUserPubkey) {
+                            if (NostrSets.isNewer(ev, myMuteEvent)) {
+                                myMuteEvent = ev; myMutedPubkeys = []; ev.tags.forEach(t => { if (t[0] === 'p') myMutedPubkeys.push(t[1]); });
+                                if (muteBtn && !isMyProfile) { muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; if (myMutedPubkeys.includes(targetPubkey)) muteBtn.classList.remove('danger'); else muteBtn.classList.add('danger'); }
+                            }
+                        }
+                    }
+
+                    if (ev.kind === 5) {
+                        NostrGuard.deletableIds(ev, findUserEvent).forEach(id => { let oldCard = document.getElementById(`post-${id}`); if (oldCard) oldCard.remove(); userEventsList = userEventsList.filter(item => item.id !== id); });
+                        return;
+                    }
+
+                    if (NostrSets.isBookmarkList(ev) && ev.pubkey === currentUserPubkey) {
+                        NostrSets.gate.mark('bookmarks');
+                        let bm = myBookmarkStore.absorb(ev, currentUserPubkey);
+                        if (bm.changed) {
+                            myBookmarks.clear(); bm.ids.forEach(id => myBookmarks.add(id));
+                            document.querySelectorAll('.bookmark-btn').forEach(btn => { let id = btn.getAttribute('data-id'); btn.textContent = myBookmarks.has(id) ? '[b] saved' : '[b] save'; });
+                        }
+                    }
+
+                    if (ev.kind === 3) {
+                        if (ev.tags.some(t => t[0] === "p" && t[1] === targetPubkey)) { if (!targetFollowersPubkeys.includes(ev.pubkey)) { targetFollowersPubkeys.push(ev.pubkey); followersCountText.textContent = targetFollowersPubkeys.length; requestProfileInfo(ev.pubkey); } }
+                        if (ev.pubkey === targetPubkey) { targetFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p" && window.NostrGuard && NostrGuard.isHex64(t[1]) && !targetFollowingPubkeys.includes(t[1])) targetFollowingPubkeys.push(t[1]); }); followingCountText.textContent = targetFollowingPubkeys.length; if (targetFollowingPubkeys.length > 0) targetFollowingPubkeys.forEach(pk => requestProfileInfo(pk)); }
+                        if (ev.pubkey === currentUserPubkey && NostrSets.isNewer(ev, myContactEvent)) { myContactEvent = ev; myFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p") myFollowingPubkeys.push(t[1]); }); if (followBtn && !isMyProfile) followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; }
+                    }
+
+                    if (ev.kind === 0 && ev.pubkey !== targetPubkey) {
+                        if (profileResolver) { profileResolver.absorb(ev); }
+                    }
+
+                    if (ev.kind === 1 || ev.kind === 6 || ev.kind === 7 || ev.kind === 16 || ev.kind === 9735) {
+                        let eTags = ev.tags.filter(t => t[0] === 'e').map(t => t[1]);
+                        eTags.forEach(tId => { initMetrics(tId); if (!metricsCache[tId].processed.has(ev.id)) { metricsCache[tId].processed.add(ev.id); if (ev.kind === 1 && !(window.NostrCount && window.NostrCount.isCountSourced(tId,'replies'))) metricsCache[tId].replies++; if ((ev.kind === 6 || ev.kind === 16) && !(window.NostrCount && window.NostrCount.isCountSourced(tId,'reposts'))) metricsCache[tId].reposts++; if (ev.kind === 7 && !(window.NostrCount && window.NostrCount.isCountSourced(tId,'likes'))) metricsCache[tId].likes++; if (ev.kind === 9735) metricsCache[tId].zapSats += zapSatsFromEvent(ev); updateMetricsUI(tId); } });
+                    }
+
+                    if (ev.pubkey !== targetPubkey) return;
+
+                    if (ev.kind === 0) {
+                        try {
+                            let profileData = JSON.parse(ev.content); if (isMyProfile) myRawProfileData = ev.content;
+                            if (profileData.name || profileData.display_name) { profileNameTxt = profileData.display_name || profileData.name; profileName.textContent = profileNameTxt; }
+                            let nip05Local = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[0] : ''; let rawNameStr = profileData.name || profileData.display_name || targetPubkey.substring(0, 8); profileHandleTxt = nip05Local ? `@${nip05Local.toLowerCase()}` : `@${rawNameStr.toLowerCase().replace(/\s+/g, '')}`; let domainPart = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[1] : '';
+                            profileHandle.textContent = domainPart ? `${profileHandleTxt} ${escapeHtml(domainPart)}` : profileHandleTxt;
+                            if (window.NostrNip05) window.NostrNip05.applyTo(profileHandle, profileData.nip05, targetPubkey);
+
+                            if (profileData.about && profileData.about.trim() !== "") {
+                                let bioText = escapeHtml(profileData.about);
+                                bioText = window.NostrNote ? window.NostrNote.linkifyNostrUris(bioText, null) : bioText;
+                                profileBio.innerHTML = bioText; profileBio.classList.remove('hidden');
+                            } else { profileBio.classList.add('hidden'); }
+
+                            if (profileData.nip05) { profileNip05Txt = profileData.nip05; profileNip05Container.innerHTML = `<strong>NIP-05:</strong> ${escapeHtml(profileNip05Txt)}`; } else { profileNip05Txt = ""; profileNip05Container.innerHTML = `<strong>NIP-05:</strong> -`; }
+                            let lud = profileData.lud16 || profileData.lud06; if (lud) { lndText.textContent = lud; profileLightning.classList.remove('hidden'); document.getElementById('zapPresets').classList.remove('hidden'); zapProfileMeta = ev; revealZapButtons(targetPubkey); }
+                            let safeWebsite = (profileData.website && window.NostrGuard) ? NostrGuard.safeHttpUrl(String(profileData.website)) : null; if (safeWebsite) { webLink.href = safeWebsite; webLink.textContent = safeWebsite.replace(/^https?:\/\//, ''); profileWebsite.classList.remove('hidden'); } else { webLink.removeAttribute('href'); profileWebsite.classList.add('hidden'); }
+                            if (profileData.picture) { profileAvatarUrl = profileData.picture; profileAvatarBox.innerHTML = `<img src="${escapeHtml(profileData.picture)}" alt="Avatar">`; }
+                            if (profileData.banner) { profileBannerBox.innerHTML = `<img src="${escapeHtml(profileData.banner)}" alt="Banner">`; }
+                        } catch(e){}
+                    }
+
+                    if (ev.kind === 1 || ev.kind === 6 || ev.kind === 16 || window.NostrMediaEvent.isMedia(ev) || ev.kind === 1301 || ev.kind === 30023) {
+                        let isProfileReply = (ev.kind === 1 && window.NostrNote && window.NostrNote.isReply(ev)) ||
+                            !!(window.NostrComment && window.NostrComment.isComment(ev));
+                        let isMachineNote = (window.NostrNote && window.NostrNote.shouldHideNote(ev));
+                        let acceptPost = () => { if (!userEventsList.some(item => item.id === ev.id)) { userEventsList.push(ev); triggerDebouncedRender(); } };
+                        if (!isProfileReply && !isMachineNote) {
+                            if (ev.kind === 6 || ev.kind === 16) {
+                                let innerEv = window.NostrGuard ? NostrGuard.repostTarget(ev) : null;
+                                if (innerEv) NostrGuard.verify(innerEv).then(ok => { if (!ok) return; if (innerEv.pubkey !== targetPubkey) requestProfileInfo(innerEv.pubkey); acceptPost(); });
+                            } else acceptPost();
+                        }
+                    }
+                }
+            } catch (err) {}
+        }
+
+        function connectOutboxRelay(url) {
+            if (!window.NostrRelay) return null;
+            relayPool.setTotal(RELAYS.length + (outboxRouter ? outboxRouter.extraUrls().length : 0));
+            let s = window.NostrRelay.connectRelay({
+                url: url,
+                pool: relayPool,
+                sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
+                onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
+                onOpen: function (sock) {
+                    if (profileResolver) profileResolver.flush();
+                    sendTargetReqs(sock);
+                },
+                onMessage: handleProfileRelayMessage
+            });
+            if (s) activeSockets.push(s);
+            return s;
+        }
+
+        function expandTargetOutbox() {
+            if (!outboxRouter || !targetPubkey) return;
+            outboxRouter.expandRelays(targetPubkey, {
+                direction: 'write',
+                existingUrls: RELAYS,
+                connect: connectOutboxRelay
+            });
+        }
+
         function connectMultiRelays() {
             relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0;
             RELAYS.forEach(url => {
                 let socket = new WebSocket(url);
                 socket.onopen = function() {
-                    /* A profile request may have been made before this relay was
-                       open; send it now instead of leaving that person unnamed. */
                     if (profileResolver) profileResolver.flush();
                     relayPool.markOnline(url);
-                    socket.send(JSON.stringify(["REQ", "prof-" + Math.random(), { "kinds": [0], "authors": [targetPubkey], "limit": 1 }]));
-                    socket.send(JSON.stringify(["REQ", "target-contacts-" + Math.random(), { "kinds": [3], "authors": [targetPubkey], "limit": 1 }]));
-                    socket.send(JSON.stringify(["REQ", "target-mute-" + Math.random(), { "kinds": [10000], "authors": [targetPubkey], "limit": 1 }]));
-                    lastFeedFilter = { "kinds": [1, 6, 16, 20, 21, 22, 34235, 34236, 1301, 30023], "authors": [targetPubkey] };
-                    socket.send(JSON.stringify(["REQ", "posts-" + Math.random(), Object.assign({}, lastFeedFilter, { "limit": 100 })]));
-                    socket.send(JSON.stringify(["REQ", "target-followers-" + Math.random(), { "kinds": [3], "#p": [targetPubkey] }]));
+                    sendTargetReqs(socket);
 
                     if (currentUserPubkey) {
-                        socket.send(JSON.stringify(["REQ", "my-bookmarks-" + Math.random(), { "kinds": [30003], "authors": [currentUserPubkey] }]));
+                        socket.send(JSON.stringify(["REQ", "my-bookmarks-" + Math.random(), { "kinds": [10003, 30003], "authors": [currentUserPubkey] }]));
                         socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }]));
                         socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }]));
                         if (!isMyProfile) socket.send(JSON.stringify(["REQ", "my-contacts-" + Math.random(), { "kinds": [3], "authors": [currentUserPubkey], "limit": 1 }]));
@@ -878,116 +1032,14 @@
                 socket.onerror = function() { relayPool.markOffline(url); };
                 socket.onclose = function() { relayPool.markOffline(url); };
 
-                socket.onmessage = function(event) {
-                    try {
-                        let data = JSON.parse(event.data);
-                        if (window.NostrCount && window.NostrCount.handleMessage(data)) return;
-                        if (data[0] === "EVENT" && data[2]) {
-                            let ev = data[2];
-                            if (isExpiredEvent(ev)) return;
-                            if (ev.kind === 10002 && ev.pubkey === currentUserPubkey) { let userRelays = []; ev.tags.forEach(t => { if (t[0] === 'r') userRelays.push(t[1]); }); if (userRelays.length > 0) localStorage.setItem('phosphor_user_relays', JSON.stringify(userRelays)); }
-                            if (ev.kind === 10063 && ev.pubkey === currentUserPubkey) { let userBlossom = []; ev.tags.forEach(t => { if (t[0] === 'server' || t[0] === 'url' || t[0] === 'r') userBlossom.push(t[1]); }); if (userBlossom.length > 0) localStorage.setItem('phosphor_user_blossom', JSON.stringify(userBlossom)); }
-
-                            if (ev.kind === 10000) {
-                                if (ev.pubkey === targetPubkey) {
-                                    targetMutedPubkeys = []; ev.tags.forEach(t => { if (t[0] === 'p') targetMutedPubkeys.push(t[1]); }); mutedCountText.textContent = targetMutedPubkeys.length;
-                                    if (targetMutedPubkeys.length > 0) targetMutedPubkeys.forEach(pk => requestProfileInfo(pk));
-                                }
-                                if (currentUserPubkey && ev.pubkey === currentUserPubkey) {
-                                    if (!myMuteEvent || ev.created_at >= myMuteEvent.created_at) {
-                                        myMuteEvent = ev; myMutedPubkeys = []; ev.tags.forEach(t => { if (t[0] === 'p') myMutedPubkeys.push(t[1]); });
-                                        if (muteBtn && !isMyProfile) { muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; if (myMutedPubkeys.includes(targetPubkey)) muteBtn.classList.remove('danger'); else muteBtn.classList.add('danger'); }
-                                    }
-                                }
-                            }
-
-                            if (ev.kind === 5) {
-                                ev.tags.forEach(t => { if (t[0] === 'e') { let oldCard = document.getElementById(`post-${t[1]}`); if (oldCard) oldCard.remove(); userEventsList = userEventsList.filter(item => item.id !== t[1]); } });
-                                return;
-                            }
-                            
-                            if (ev.kind === 30003 && ev.pubkey === currentUserPubkey) {
-                                if (!myBookmarkEvent || ev.created_at >= myBookmarkEvent.created_at) {
-                                    myBookmarkEvent = ev; myBookmarks.clear(); ev.tags.forEach(t => { if (t[0] === 'e') myBookmarks.add(t[1]); });
-                                    document.querySelectorAll('.bookmark-btn').forEach(btn => { let id = btn.getAttribute('data-id'); btn.textContent = myBookmarks.has(id) ? '[b] saved' : '[b] save'; });
-                                }
-                            }
-
-                            if (ev.kind === 3) {
-                                if (ev.tags.some(t => t[0] === "p" && t[1] === targetPubkey)) { if (!targetFollowersPubkeys.includes(ev.pubkey)) { targetFollowersPubkeys.push(ev.pubkey); followersCountText.textContent = targetFollowersPubkeys.length; requestProfileInfo(ev.pubkey); } }
-                                if (ev.pubkey === targetPubkey) { targetFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p") targetFollowingPubkeys.push(t[1]); }); followingCountText.textContent = targetFollowingPubkeys.length; if (targetFollowingPubkeys.length > 0) targetFollowingPubkeys.forEach(pk => requestProfileInfo(pk)); }
-                                if (ev.pubkey === currentUserPubkey) { myFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p") myFollowingPubkeys.push(t[1]); }); if (followBtn && !isMyProfile) followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; }
-                            }
-
-                            /* The target's own profile is NOT handled here: the
-                               header below owns it. Keep that guard, or the page
-                               profile also lands in the following cache. */
-                            if (ev.kind === 0 && ev.pubkey !== targetPubkey) {
-                                /* Parsed and escaped once, in assets/nostr-profile.js. This block used to
-                                   be one of seven private copies of the same rule. */
-                                if (profileResolver) { profileResolver.absorb(ev); }
-                            }
-                            
-                            if (ev.kind === 1 || ev.kind === 6 || ev.kind === 7 || ev.kind === 16 || ev.kind === 9735) {
-                                let eTags = ev.tags.filter(t => t[0] === 'e').map(t => t[1]);
-                                eTags.forEach(tId => { initMetrics(tId); if (!metricsCache[tId].processed.has(ev.id)) { metricsCache[tId].processed.add(ev.id); if (ev.kind === 1 && !(window.NostrCount && window.NostrCount.isCountSourced(tId,'replies'))) metricsCache[tId].replies++; if (ev.kind === 6 || ev.kind === 16 && !(window.NostrCount && window.NostrCount.isCountSourced(tId,'reposts'))) metricsCache[tId].reposts++; if (ev.kind === 7 && !(window.NostrCount && window.NostrCount.isCountSourced(tId,'likes'))) metricsCache[tId].likes++; if (ev.kind === 9735) metricsCache[tId].zapSats += zapSatsFromEvent(ev); updateMetricsUI(tId); } });
-                            }
-
-                            if (ev.pubkey !== targetPubkey) return;
-
-                            if (ev.kind === 0) {
-                                try {
-                                    let profileData = JSON.parse(ev.content); if (isMyProfile) myRawProfileData = ev.content;
-                                    if (profileData.name || profileData.display_name) { profileNameTxt = profileData.display_name || profileData.name; profileName.textContent = profileNameTxt; }
-                                    let nip05Local = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[0] : ''; let rawNameStr = profileData.name || profileData.display_name || targetPubkey.substring(0, 8); profileHandleTxt = nip05Local ? `@${nip05Local.toLowerCase()}` : `@${rawNameStr.toLowerCase().replace(/\s+/g, '')}`; let domainPart = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[1] : '';
-                                    profileHandle.textContent = domainPart ? `${profileHandleTxt} ${escapeHtml(domainPart)}` : profileHandleTxt;
-                                    // The check mark only appears after the domain really vouches for this pubkey.
-                                    if (window.NostrNip05) window.NostrNip05.applyTo(profileHandle, profileData.nip05, targetPubkey);
-                                    
-                                    if (profileData.about && profileData.about.trim() !== "") {
-                                        // The bio uses the same link rules too (NIP-19 id ->
-                                        // Phosphor page). No `ev`, because a bio is not a note,
-                                        // so there is no quote target to check.
-                                        let bioText = escapeHtml(profileData.about);
-                                        bioText = window.NostrNote ? window.NostrNote.linkifyNostrUris(bioText, null) : bioText;
-                                        profileBio.innerHTML = bioText; profileBio.classList.remove('hidden');
-                                    } else { profileBio.classList.add('hidden'); }
-                                    
-                                    if (profileData.nip05) { profileNip05Txt = profileData.nip05; profileNip05Container.innerHTML = `<strong>NIP-05:</strong> ${escapeHtml(profileNip05Txt)}`; } else { profileNip05Txt = ""; profileNip05Container.innerHTML = `<strong>NIP-05:</strong> -`; }
-                                    let lud = profileData.lud16 || profileData.lud06; if (lud) { lndText.textContent = lud; profileLightning.classList.remove('hidden'); document.getElementById('zapPresets').classList.remove('hidden'); zapProfileMeta = ev; revealZapButtons(targetPubkey); }
-                                    if (profileData.website) { webLink.href = profileData.website; webLink.textContent = profileData.website.replace(/^https?:\/\//, ''); profileWebsite.classList.remove('hidden'); }
-                                    if (profileData.picture) { profileAvatarUrl = profileData.picture; profileAvatarBox.innerHTML = `<img src="${escapeHtml(profileData.picture)}" alt="Avatar">`; }
-                                    if (profileData.banner) { profileBannerBox.innerHTML = `<img src="${escapeHtml(profileData.banner)}" alt="Banner">`; }
-                                } catch(e){}
-                            }
-
-                            if (ev.kind === 1 || ev.kind === 6 || ev.kind === 16 || window.NostrMediaEvent.isMedia(ev) || ev.kind === 1301 || ev.kind === 30023) {
-                                // Replies (NIP-10) are not shown in the profile feed — same as
-                                // the timeline. Notes that QUOTE stay visible; only those
-                                // pointing at a parent note through an "e" tag are dropped. The
-                                // rule lives in assets/nostr-note.js so there is no second copy.
-                                /* NIP-22 comments are replies too: they belong in the thread they
-                                   answer, not in the main feed as if they were standalone posts. */
-                                let isProfileReply = (ev.kind === 1 && window.NostrNote && window.NostrNote.isReply(ev)) ||
-                                    !!(window.NostrComment && window.NostrComment.isComment(ev));
-                                // Machine notes (JSON presence/telemetry) are not shown.
-                                let isMachineNote = (window.NostrNote && window.NostrNote.shouldHideNote(ev));
-                                if (!isProfileReply && !isMachineNote && !userEventsList.some(item => item.id === ev.id)) { userEventsList.push(ev); triggerDebouncedRender(); }
-                                if (ev.kind === 6 || ev.kind === 16) { try { let innerEv = JSON.parse(ev.content); if (innerEv.pubkey !== targetPubkey) { requestProfileInfo(innerEv.pubkey); } } catch(e){} }
-                            }
-                        }
-                    } catch (err) {}
-                };
-                /* NIP-42. The page handler above ignores frames it does not
-                   recognise, so an AUTH request was dropped silently. The shared
-                   wrapper answers it and records the outcome, so "the relay asked"
-                   and "we answered" are both visible instead of guessed. */
+                socket.onmessage = function(event) { handleProfileRelayMessage(event); };
                 if (window.NostrAuth) window.NostrAuth.wrapSocket(socket, url, {
-                    sign: (window.nostr && window.nostr.signEvent) ? (tpl) => window.nostr.signEvent(tpl) : null,
+                    sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
                     onResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); }
                 });
                 activeSockets.push(socket);
             });
+            expandTargetOutbox();
         }
 
         function updateRelayCounter(onlineCount) { relayStatusBtn.textContent = `[ RELAYS: ${onlineCount}/${RELAYS.length} ONLINE ]`; }
@@ -1024,7 +1076,11 @@
             itemsToRender.forEach(ev => {
                 initMetrics(ev.id); requestMetrics(ev.id);
                 let isRepost = (ev.kind === 6 || ev.kind === 16); let targetEv = ev; let repostHeader = "";
-                if (isRepost) { try { targetEv = JSON.parse(ev.content); repostHeader = `<div class="text-success fs-small mb-2">> ♻️ REPOSTED BY: ${escapeHtml(profileNameTxt)}</div>`; } catch(e) { return; } }
+                if (isRepost) {
+                    targetEv = window.NostrGuard ? NostrGuard.repostTarget(ev) : null; if (!targetEv) return;
+                    repostHeader = `<div class="text-success fs-small mb-2">> ♻️ REPOSTED BY: ${escapeHtml(profileNameTxt)}</div>`;
+                    initMetrics(targetEv.id); requestMetrics(targetEv.id);
+                }
 
                 let timeStr = timeAgo(targetEv.created_at);
                 let authorName = profileNameTxt; let authorHandleLine = profileHandleTxt; let avatarHtml = profileAvatarUrl ? `<img src="${escapeHtml(profileAvatarUrl)}" alt="Avatar">` : `[${targetEv.pubkey.substring(0,4).toUpperCase()}]`;
@@ -1096,7 +1152,8 @@
                     let title = "Untitled Article"; let summary = ""; let coverImg = "";
                     targetEv.tags.forEach(t => { if (t[0] === "title") title = t[1]; if (t[0] === "summary") summary = t[1]; if (t[0] === "image") coverImg = t[1]; });
 
-                    let coverHtml = coverImg ? `<div class="t-media-item w-100" onclick="openLightbox('${coverImg}')"><img src="${coverImg}" alt="Cover Article"></div>` : "";
+                    coverImg = window.NostrGuard ? (NostrGuard.safeHttpUrl(coverImg) || "") : "";
+                    let coverHtml = coverImg ? `<div class="t-media-item w-100" onclick="openLightbox(this.querySelector('img').src)"><img src="${escapeHtml(coverImg)}" alt="Cover Article"></div>` : "";
                     let articleTargetParam = dTagValue ? `d=${encodeURIComponent(dTagValue)}&author=${targetEv.pubkey}` : `id=${targetEv.id}`;
 
                     card.innerHTML = `
@@ -1113,13 +1170,13 @@
                             <div class="t-feed-actions mt-2">
                                 <a href="notes.html?${articleTargetParam}" class="t-feed-btn text-success" title="Read Article">[read]</a>
                                 <button id="bm-btn-${targetEv.id}" class="t-feed-btn text-success bookmark-btn" title="Bookmark" data-id="${targetEv.id}" onclick="toggleBookmark('${targetEv.id}')">${bmText}</button>
-                                <button class="t-feed-btn text-success" title="Copy naddr link" onclick="copyNaddr('30023', '${targetEv.pubkey}', '${escapeHtml(dTagValue)}')">[c] naddr</button>
+                                <button class="t-feed-btn text-success" title="Copy naddr link" data-d="${escapeHtml(dTagValue)}" onclick="copyNaddr('30023', '${targetEv.pubkey}', this.dataset.d)">[c] naddr</button>
                                 <button class="t-feed-btn text-success" title="Repost" onclick="repostEvent('${targetEv.id}')">[t] <span id="metric-reposts-${targetEv.id}">0</span></button>
                                 <button class="t-feed-btn text-success" title="Like" onclick="likeEvent('${targetEv.id}')">[+] <span id="metric-likes-${targetEv.id}">0</span></button>
                                 <button class="t-feed-btn text-success" title="Quote" onclick="openQuoteModal('${targetEv.id}')">[q]</button>
                                 <button class="t-feed-btn text-success" title="View Raw Data" onclick="openRawModal('${targetEv.id}')">[raw]</button>
                                 <button class="t-feed-btn text-success" title="Copy Link" onclick="copyThreadLink('${targetEv.id}')">[link]</button>
-                                <a href="compose.html?d=${escapeHtml(dTagValue)}&author=${targetEv.pubkey}" class="t-feed-btn text-success edit-btn edit-btn-${targetEv.pubkey} ${editBtnVisibility}" title="Edit Article">[edit]</a>
+                                <a href="compose.html?d=${encodeURIComponent(dTagValue)}&author=${targetEv.pubkey}" class="t-feed-btn text-success edit-btn edit-btn-${targetEv.pubkey} ${editBtnVisibility}" title="Edit Article">[edit]</a>
                             </div>
                             <div class="text-right fs-small text-muted mt-2">> long_form / via ${escapeHtml(clientName)}</div>
                         </div>
@@ -1182,7 +1239,7 @@
                     // Media (images, video files, YouTube players) is assembled by one
                     // shared rule in /assets/nostr-embed.js; this used to be copied.
                     const mediaResult = (window.NostrEmbed && window.NostrEmbed.assembleMedia)
-                        ? window.NostrEmbed.assembleMedia(contentText, { imeta: window.NostrImeta ? window.NostrImeta.parse(ev.tags) : null, wrap: 'mt-2', grid: 't-media-grid', imgAlt: "Pulse Media" })
+                        ? window.NostrEmbed.assembleMedia(contentText, { imeta: window.NostrImeta ? window.NostrImeta.parse(targetEv.tags) : null, wrap: 'mt-2', grid: 't-media-grid', imgAlt: "Pulse Media" })
                         : { html: '', text: contentText };   // module missing: URLs stay as links
                     let mediaHtml = mediaResult.html; contentText = mediaResult.text;
                     
@@ -1224,7 +1281,7 @@
                         // Media is assembled by one shared rule in /assets/nostr-embed.js.
                         // mediaHtml lives outside this block, so it is assigned, not declared.
                         const mediaResult = (window.NostrEmbed && window.NostrEmbed.assembleMedia)
-                            ? window.NostrEmbed.assembleMedia(contentText, { imeta: window.NostrImeta ? window.NostrImeta.parse(ev.tags) : null, wrap: 'mt-2', grid: 't-media-grid' })
+                            ? window.NostrEmbed.assembleMedia(contentText, { imeta: window.NostrImeta ? window.NostrImeta.parse(targetEv.tags) : null, wrap: 'mt-2', grid: 't-media-grid' })
                             : { html: '', text: contentText };
                         contentText = mediaResult.text; mediaHtml = mediaResult.html;
 
@@ -1277,9 +1334,10 @@
         sendQuoteBtn.addEventListener('click', async function() {
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent) return;
             if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
-            let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [["e", quoteTargetEvent.id, "", "quote"], ["p", quoteTargetEvent.pubkey, ""], ["client", "Phosphor"]], content: `${quoteText}\n\nnostr:${quoteTargetEvent.id}`, pubkey: currentUserPubkey };
+            let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
+            let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
             rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
-            try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
+            try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
 
         sendEditBtn.addEventListener('click', async function() {

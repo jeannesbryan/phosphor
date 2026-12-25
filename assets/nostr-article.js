@@ -64,9 +64,46 @@
         return lines.slice(next).join('\n');
     }
 
+    function escapeText(str) {
+        return String(str === null || str === undefined ? '' : str)
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function plainHtml(content) {
+        return escapeText(content).replace(/\n/g, '<br>');
+    }
+
+    /* Isi artikel ditulis orang lain. marked meloloskan HTML mentah
+       (`<img src=x onerror=…>`) dan tautan `javascript:` apa adanya, dan hasilnya
+       dipasang lewat innerHTML di halaman yang sama dengan kunci sesi. Jadi
+       keluaran marked SELALU lewat DOMPurify. Kalau salah satunya tidak termuat,
+       artikel tampil sebagai teks polos: tampilan jelek lebih baik daripada
+       menjalankan skrip orang asing.
+
+       deps.marked / deps.purify bisa disuntik (untuk test); kalau tidak, dipakai
+       global `marked` dan `DOMPurify`. */
+    function renderMarkdown(content, deps) {
+        deps = deps || {};
+        const md = deps.marked || global.marked;
+        const purify = deps.purify || global.DOMPurify;
+        const source = content === null || content === undefined ? '' : String(content);
+        if (!md || typeof md.parse !== 'function' || !purify || typeof purify.sanitize !== 'function') return plainHtml(source);
+        /* Tanpa DOM, DOMPurify.sanitize mengembalikan input APA ADANYA. */
+        if (purify.isSupported === false) return plainHtml(source);
+        try {
+            const html = md.parse(source);
+            if (typeof html !== 'string') return plainHtml(source);
+            return String(purify.sanitize(html, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'], FORBID_ATTR: ['style'] }));
+        } catch (e) {
+            return plainHtml(source);
+        }
+    }
+
     const api = {
         normalizeTitle: normalizeTitle,
-        stripDuplicateTitle: stripDuplicateTitle
+        stripDuplicateTitle: stripDuplicateTitle,
+        renderMarkdown: renderMarkdown
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

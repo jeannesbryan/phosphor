@@ -221,6 +221,68 @@ for (const name of WIRED) {
         /status: relayStatusMap/.test(idx));
 }
 
+// --------------------------------------------------------------- publish
+/* A socket that answers the EVENT it is sent with a scripted OK frame. */
+function okSocket(url, reply) {
+    const listeners = [];
+    return {
+        url, readyState: 1, sent: [], listeners,
+        addEventListener(type, fn) { if (type === 'message') listeners.push(fn); },
+        removeEventListener(type, fn) { const i = listeners.indexOf(fn); if (i !== -1) listeners.splice(i, 1); },
+        send(s) {
+            this.sent.push(s);
+            const ev = JSON.parse(s)[1];
+            if (reply) setTimeout(() => listeners.slice().forEach(fn => fn({ data: JSON.stringify(reply(ev)) })), 1);
+        }
+    };
+}
+{
+    const signed = { id: 'a'.repeat(64), kind: 1 };
+    const yes = okSocket('wss://yes', ev => ['OK', ev.id, true, '']);
+    const no = okSocket('wss://no', ev => ['OK', ev.id, false, 'blocked: rate-limited']);
+    const quiet = okSocket('wss://quiet', null);
+    const closed = Object.assign(okSocket('wss://closed', null), { readyState: 3 });
+    const r = await relay.publish([yes, no, quiet, closed, null], signed, { timeoutMs: 30 });
+    eq('the event is written only to open sockets', r.sent, 3);
+    eq('an OK true counts as stored', r.accepted, ['wss://yes']);
+    eq('an OK false is a refusal, with its reason', r.rejected, [{ url: 'wss://no', reason: 'blocked: rate-limited' }]);
+    eq('a relay that never answers is reported as silent', r.silent, ['wss://quiet']);
+    eq('the listeners are removed afterwards', yes.listeners.length + no.listeners.length + quiet.listeners.length, 0);
+    eq('nothing is sent to a closed socket', closed.sent.length, 0);
+}
+{
+    const signed = { id: 'b'.repeat(64), kind: 1 };
+    const other = okSocket('wss://x', () => ['OK', 'c'.repeat(64), true, '']);
+    const r = await relay.publish([other], signed, { timeoutMs: 30 });
+    eq('an OK for a different event does not count', r.accepted.length, 0);
+}
+{
+    const signed = { id: 'd'.repeat(64), kind: 1 };
+    const t0 = Date.now();
+    const r = await relay.publish([okSocket('wss://a', ev => ['OK', ev.id, true, '']), okSocket('wss://b', ev => ['OK', ev.id, true, ''])], signed, { timeoutMs: 5000 });
+    ok('it resolves as soon as every relay answered, not at the timeout', Date.now() - t0 < 1000);
+    eq('both acceptances are reported', r.accepted.length, 2);
+}
+{
+    const r = await relay.publish([], { id: 'e'.repeat(64) }, { timeoutMs: 10 });
+    eq('no open socket means nothing was sent', r.sent, 0);
+    eq('and nothing was accepted', r.accepted.length, 0);
+}
+{
+    /* compose/activity must only treat a post as published once a relay said OK. */
+    const { readFileSync } = await import('node:fs');
+    for (const p of ['compose.html', 'activity.html']) {
+        const src = readFileSync(new URL('../' + p, import.meta.url), 'utf8');
+        ok(p + ': publishes through NostrRelay.publish', /await window\.NostrRelay\.publish\(activeSockets, signedEvent\)/.test(src));
+        ok(p + ': success depends on an accepted OK', /if \(r\.accepted\.length > 0\)/.test(src));
+        ok(p + ': no fire-and-forget success alert is left', src.indexOf('Broadcasted Long-Form Article to ${sentCount}') === -1 && src.indexOf('Activity Broadcasted to ${sentCount}') === -1);
+    }
+    const compose = readFileSync(new URL('../compose.html', import.meta.url), 'utf8');
+    const clearAt = compose.indexOf('NostrDraft.clearLocal(localStorage, currentUserPubkey)');
+    const okAt = compose.indexOf('if (r.accepted.length > 0)');
+    ok('compose.html clears the draft only inside the accepted branch', okAt !== -1 && clearAt > okAt && compose.lastIndexOf('} else {', clearAt) < okAt);
+}
+
 console.log(out.join('\n'));
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

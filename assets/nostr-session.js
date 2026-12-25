@@ -167,9 +167,34 @@
            which NIP-05 identities were verified from this browser. Written by the
            shared nostr-nip05 module, used by seven pages, so it belongs in the
            standard list rather than in a page's extras. */
-        'phosphor_nip05_cache_v1'
+        'phosphor_nip05_cache_v1',
+        /* The rest is per-account data that outlived the session: who the user
+           follows, the relays and media servers from their own 10002/10063 lists
+           (with the timestamps that guard them), and what they reported. On a
+           shared machine every one of these tells the next person who was here,
+           and the relay lists would keep steering the next account's traffic. */
+        'phosphor_following',
+        'phosphor_user_relays',
+        'phosphor_user_relays_at',
+        'phosphor_user_blossom',
+        'phosphor_user_blossom_at',
+        'myReports'
     ];
+    /* Keys that carry the pubkey in their name: drafts are stored per account
+       as phosphor_draft_v1:<pubkey>. */
+    var LOGOUT_PREFIXES = ['phosphor_draft_v1:'];
     var LOGOUT_SESSION_KEYS = ['phosphor_privkey_temp'];
+
+    function prefixedKeys(storage) {
+        var out = [];
+        if (!storage || typeof storage.key !== 'function') return out;
+        var n = Number(storage.length) || 0;
+        for (var i = 0; i < n; i++) {
+            var k = storage.key(i);
+            if (typeof k === 'string' && LOGOUT_PREFIXES.some(function (p) { return k.indexOf(p) === 0; })) out.push(k);
+        }
+        return out;
+    }
 
     function logoutKeys(extra) {
         var out = LOGOUT_KEYS.slice();
@@ -184,7 +209,9 @@
     function clearSession(storage, session, extra, reload) {
         var cleared = [];
         var failed = [];
-        logoutKeys(extra).forEach(function (k) {
+        var keys = logoutKeys(extra);
+        prefixedKeys(storage).forEach(function (k) { if (keys.indexOf(k) === -1) keys.push(k); });
+        keys.forEach(function (k) {
             try {
                 if (storage) storage.removeItem(k);
                 cleared.push(k);
@@ -207,6 +234,7 @@
         LOGIN_TABS: LOGIN_TABS,
         switchLoginTab: switchLoginTab,
         LOGOUT_KEYS: LOGOUT_KEYS,
+        LOGOUT_PREFIXES: LOGOUT_PREFIXES,
         logoutKeys: logoutKeys,
         clearSession: clearSession,
         hexToBytes: hexToBytes,

@@ -136,6 +136,49 @@ artikel.forEach(([judul, isi]) => {
        hasil.trim().length > 5 && !hasil.startsWith('\n'), String(hasil.length));
 });
 
+/* 19. renderMarkdown: isi artikel orang lain tidak boleh menjalankan skrip. */
+{
+    const { createRequire } = await import('node:module');
+    const require = createRequire(import.meta.url);
+    const marked = require('../assets/vendor/marked-18.4.4.umd.js');
+    const jahat = 'Halo\n\n<img src=x onerror=alert(1)>\n\n[klik](javascript:alert(1))';
+
+    const tanpaLib = A.renderMarkdown(jahat, { marked: null, purify: null });
+    ok('tanpa marked/DOMPurify: tidak ada tag mentah', tanpaLib.indexOf('<img') === -1, tanpaLib);
+    ok('tanpa marked/DOMPurify: teks tetap tampil ter-escape', tanpaLib.indexOf('&lt;img') !== -1, tanpaLib);
+    ok('tanpa marked/DOMPurify: baris baru jadi <br>', tanpaLib.indexOf('<br>') !== -1, tanpaLib);
+
+    const hanyaMarked = A.renderMarkdown(jahat, { marked, purify: null });
+    ok('marked tanpa DOMPurify: tetap teks polos', hanyaMarked.indexOf('<img') === -1 && hanyaMarked.indexOf('<p>') === -1, hanyaMarked);
+
+    /* DOMPurify di Node tanpa DOM: isSupported false dan sanitize mengembalikan
+       input mentah. Itu harus dianggap "tidak ada sanitizer". */
+    const purifyNode = require('../assets/vendor/purify-3.5.2.min.js');
+    eq('DOMPurify di Node memang tidak didukung', purifyNode.isSupported, false);
+    const tanpaDom = A.renderMarkdown(jahat, { marked, purify: purifyNode });
+    ok('DOMPurify tanpa DOM: gagal tertutup, bukan meloloskan HTML', tanpaDom.indexOf('<img') === -1, tanpaDom);
+
+    const panggilan = [];
+    const purifyPalsu = { isSupported: true, sanitize: (html, opt) => { panggilan.push(opt); return html.replace(/<img[^>]*>/g, '').replace(/href="javascript:[^"]*"/g, ''); } };
+    const hasil = A.renderMarkdown(jahat, { marked, purify: purifyPalsu });
+    eq('keluaran marked selalu lewat sanitize', panggilan.length, 1);
+    ok('markdown tetap dirender', hasil.indexOf('<p>Halo</p>') !== -1, hasil);
+    ok('hasil sanitize yang dipakai', hasil.indexOf('onerror') === -1 && hasil.indexOf('javascript:') === -1, hasil);
+    ok('style dan form dilarang', panggilan[0] && panggilan[0].FORBID_TAGS.indexOf('style') !== -1
+        && panggilan[0].FORBID_TAGS.indexOf('form') !== -1 && panggilan[0].FORBID_ATTR.indexOf('style') !== -1);
+
+    const meledak = A.renderMarkdown('a<b', { marked: { parse: () => { throw new Error('x'); } }, purify: purifyPalsu });
+    eq('marked yang error jatuh ke teks polos', meledak, 'a&lt;b');
+    eq('null aman', A.renderMarkdown(null, { marked: null, purify: null }), '');
+
+    const { readFileSync } = await import('node:fs');
+    const notes = readFileSync(new URL('../notes.html', import.meta.url), 'utf8');
+    ok('notes.html memuat marked dari vendor lokal', notes.indexOf('<script src="/assets/vendor/marked-18.4.4.umd.js"></script>') !== -1);
+    ok('notes.html memuat DOMPurify dari vendor lokal', notes.indexOf('<script src="/assets/vendor/purify-3.5.2.min.js"></script>') !== -1);
+    ok('notes.html tidak lagi memanggil marked.parse langsung', notes.indexOf('marked.parse(') === -1);
+    ok('notes.html merender lewat renderMarkdown', notes.indexOf('NostrArticle.renderMarkdown(contentText)') !== -1);
+}
+
 /* Laporan */
 console.log(results.join('\n'));
 console.log(`\n${pass} lulus, ${fail} gagal`);

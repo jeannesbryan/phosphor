@@ -343,7 +343,7 @@ for (const name of WIRED) {
     ok(name + ': uses the shared socket helper',
         /NostrProfile\.connectProfileRelays\(/.test(src));
     ok(name + ': feeds kind 0 to the resolver',
-        /if \(profileResolver\) \{ profileResolver\.absorb\(ev\); \}/.test(src));
+        /if \(profileResolver\) \{ (?:if \(window\.NostrGuard\) NostrGuard\.verify\(ev\)\.then\(ok => \{ if \(ok\) profileResolver\.absorb\(ev\); \}\); else )?profileResolver\.absorb\(ev\); \}/.test(src));
     /* The flush now sits at the top of the onOpen callback, which is either the
        page's own socket handler or NostrRelay.connectRelay's onOpen. Either way it
        must run before the page's REQs, or a profile requested earlier is lost. */

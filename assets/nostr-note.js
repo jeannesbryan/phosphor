@@ -73,6 +73,89 @@
         return eTags[eTags.length - 1][1];
     }
 
+    var HEX64 = /^[0-9a-f]{64}$/;
+
+    /* The root of the thread `ev` belongs to, as its "e" tag. A note with no
+       root marker and no unmarked "e" tag is itself the root. */
+    function threadRootTag(ev) {
+        if (!ev || !Array.isArray(ev.tags)) return null;
+        var eTags = ev.tags.filter(function (t) {
+            return Array.isArray(t) && t[0] === 'e' && typeof t[1] === 'string' && HEX64.test(t[1]);
+        });
+        var root = eTags.filter(function (t) { return t[3] === 'root'; })[0];
+        if (root) return root;
+        if (eTags.some(function (t) { return t[3]; })) return null;
+        return eTags[0] || null;   // deprecated positional style: the first "e" is the root
+    }
+
+    /* What to publish when answering `parent`: { kind, tags }, or null when it
+       cannot be answered correctly (parent not loaded yet, or a comment on an
+       external URL).
+       - kind 1 parent: NIP-10. The parent's root stays the root, the parent
+         becomes "reply", and the parent's "p" tags are carried along so
+         everyone in the conversation is notified. Marking the parent itself as
+         "root" (the old behaviour) cut every nested reply off its thread.
+       - anything else: NIP-22 kind 1111 via NostrComment.buildTags, because a
+         kind 1 reply to a picture or a video is not in NIP-10's scope. */
+    function buildReply(parent, relays, me) {
+        if (!parent || !HEX64.test(String(parent.id || ''))) return null;
+        var guard = global.NostrGuard;
+        var hint = '';
+        (relays || []).some(function (r) {
+            var safe = guard ? guard.safeRelayUrl(r) : (/^wss:\/\//.test(String(r)) ? String(r) : null);
+            if (safe) { hint = safe; return true; }
+            return false;
+        });
+        var author = HEX64.test(String(parent.pubkey || '')) ? parent.pubkey : null;
+
+        if (parent.kind === 1) {
+            var tags = [];
+            var root = threadRootTag(parent);
+            if (root && root[1] !== parent.id) {
+                tags.push(['e', root[1], root[2] || '', 'root'].concat(HEX64.test(String(root[4] || '')) ? [root[4]] : []));
+                tags.push(['e', parent.id, hint, 'reply'].concat(author ? [author] : []));
+            } else {
+                tags.push(['e', parent.id, hint, 'root'].concat(author ? [author] : []));
+            }
+            var seen = {};
+            var addP = function (pk) {
+                if (!HEX64.test(String(pk || '')) || seen[pk] || pk === me) return;
+                seen[pk] = true;
+                tags.push(['p', pk]);
+            };
+            addP(author);
+            (parent.tags || []).forEach(function (t) { if (Array.isArray(t) && t[0] === 'p') addP(t[1]); });
+            tags.push(['client', 'Phosphor']);
+            return { kind: 1, tags: tags };
+        }
+
+        var C = global.NostrComment;
+        if (!C || typeof C.buildTags !== 'function') return null;
+        var opts;
+        if (C.isComment(parent)) {
+            var s = C.parse(parent);
+            if (!s || (!s.root.id && !s.root.address) || s.root.kind == null) return null;
+            opts = {
+                rootId: s.root.id, rootAddress: s.root.address, rootKind: s.root.kind,
+                rootPubkey: s.root.pubkey, rootRelay: s.root.relay,
+                parentId: parent.id, parentKind: C.KIND, parentPubkey: author, parentRelay: hint
+            };
+        } else {
+            opts = { rootId: parent.id, rootKind: parent.kind, rootPubkey: author, rootRelay: hint };
+            if (parent.kind >= 30000 && parent.kind < 40000) {
+                var d = (parent.tags || []).filter(function (t) { return Array.isArray(t) && t[0] === 'd'; })[0];
+                if (d && author) opts.rootAddress = parent.kind + ':' + author + ':' + (d[1] || '');
+            }
+        }
+        try {
+            var ctags = C.buildTags(opts);
+            ctags.push(['client', 'Phosphor']);
+            return { kind: C.KIND, tags: ctags };
+        } catch (e) {
+            return null;
+        }
+    }
+
     /* A LEVEL-ONE reply to a note: its direct parent is that note itself.
        Replies to replies (and beyond) are not included. */
     function isDirectReply(ev, rootId) {
@@ -481,6 +564,70 @@
         return { type: d.hrp };
     }
 
+    function bech32Encode(hrp, bytes) {
+        var words = [], acc = 0, bits = 0, i;
+        for (i = 0; i < bytes.length; i++) {
+            acc = ((acc << 8) | bytes[i]) & 0xfff;
+            bits += 8;
+            while (bits >= 5) { bits -= 5; words.push((acc >> bits) & 31); }
+        }
+        if (bits > 0) words.push((acc << (5 - bits)) & 31);
+        var values = [];
+        for (i = 0; i < hrp.length; i++) values.push(hrp.charCodeAt(i) >> 5);
+        values.push(0);
+        for (i = 0; i < hrp.length; i++) values.push(hrp.charCodeAt(i) & 31);
+        values = values.concat(words, [0, 0, 0, 0, 0, 0]);
+        var mod = bech32Polymod(values) ^ 1;
+        var out = hrp + '1';
+        for (i = 0; i < words.length; i++) out += B32.charAt(words[i]);
+        for (i = 0; i < 6; i++) out += B32.charAt((mod >> (5 * (5 - i))) & 31);
+        return out;
+    }
+
+    function hexToBytes(hex) {
+        var out = [];
+        for (var i = 0; i < hex.length; i += 2) out.push(parseInt(hex.substr(i, 2), 16));
+        return out;
+    }
+
+    /* nevent with id, optional relay hints, author and kind (NIP-19 TLV 0/1/2/3).
+       Returns null for an id that is not 64 hex characters. */
+    function neventEncode(p) {
+        if (!p || typeof p.id !== 'string' || !/^[0-9a-f]{64}$/i.test(p.id)) return null;
+        var bytes = [0, 32].concat(hexToBytes(p.id.toLowerCase()));
+        (p.relays || []).forEach(function (r) {
+            if (typeof r !== 'string') return;
+            var enc = typeof TextEncoder === 'function' ? Array.from(new TextEncoder().encode(r)) : r.split('').map(function (c) { return c.charCodeAt(0) & 0xff; });
+            if (enc.length > 0 && enc.length < 256) bytes = bytes.concat([1, enc.length], enc);
+        });
+        if (typeof p.author === 'string' && /^[0-9a-f]{64}$/i.test(p.author)) bytes = bytes.concat([2, 32], hexToBytes(p.author.toLowerCase()));
+        if (Number.isInteger(p.kind) && p.kind >= 0 && p.kind <= 0xffffffff) {
+            bytes = bytes.concat([3, 4, (p.kind >>> 24) & 0xff, (p.kind >>> 16) & 0xff, (p.kind >>> 8) & 0xff, p.kind & 0xff]);
+        }
+        return bech32Encode('nevent', bytes);
+    }
+
+    /* NIP-18 quote: a `q` tag (not an `e` tag, which clients read as a reply) and
+       a `nostr:nevent` reference in the text (a bare `nostr:<hex>` is not NIP-21
+       and renders as junk elsewhere). */
+    function buildQuote(target, text, relays) {
+        if (!target || !/^[0-9a-f]{64}$/i.test(String(target.id || ''))) return null;
+        var hint = '';
+        var guard = global.NostrGuard;
+        (relays || []).some(function (r) {
+            var safe = guard ? guard.safeRelayUrl(r) : (/^wss:\/\//.test(String(r)) ? String(r) : null);
+            if (safe) { hint = safe; return true; }
+            return false;
+        });
+        var hasAuthor = /^[0-9a-f]{64}$/i.test(String(target.pubkey || ''));
+        var ref = neventEncode({ id: target.id, relays: hint ? [hint] : [], author: hasAuthor ? target.pubkey : null, kind: target.kind });
+        var tags = [['q', target.id, hint].concat(hasAuthor ? [target.pubkey] : [])];
+        if (hasAuthor) tags.push(['p', target.pubkey, '']);
+        tags.push(['client', 'Phosphor']);
+        var body = String(text || '').trim();
+        return { tags: tags, content: (body ? body + '\n\n' : '') + 'nostr:' + ref };
+    }
+
     /* The Phosphor page for an event. Long-form articles (kind 30023) have no
        thread page, so they go to notes.html with `d`. */
     function notePageUrl(ev) {
@@ -518,7 +665,9 @@
         if (typeof text !== 'string') return text;
         var quoteIds = ev ? quoteTargets(ev).map(function (t) { return t.id; }) : [];
         var removed = 0;
-        var out = text.replace(/(?:nostr:)?(n(?:pub|sec|ote|profile|event|addr|relay)1[a-z0-9]+)/gi, function (match, id) {
+        /* No `nsec`: a private key pasted into a note must stay inert text, never
+           a nostr: link handed to whatever app claims the scheme. */
+        var out = text.replace(/(?:nostr:)?(n(?:pub|ote|profile|event|addr|relay)1[a-z0-9]+)/gi, function (match, id) {
             var decoded = nip19Decode(id);
             if (decoded && decoded.id && quoteIds.indexOf(decoded.id) !== -1) { removed++; return ''; }
             var shortId = id.substring(0, 10) + '...' + id.substring(id.length - 4);
@@ -686,10 +835,15 @@
         if (!/^[0-9a-f]{64}$/i.test(String(id || ''))) return Promise.resolve(null);
         if (typeof global.WebSocket !== 'function') return Promise.resolve(null);
 
+        var guard = global.NostrGuard;
         var relays = relayList.slice();
         if (Array.isArray(extraRelays)) {
+            /* A relay hint is written by whoever wrote the note. Without this
+               check any note could make every reader's browser open a socket to
+               ws://192.168.1.1 or to a tracking host on plain ws://. */
             extraRelays.forEach(function (r) {
-                if (typeof r === 'string' && r && relays.indexOf(r) === -1) relays.push(r);
+                var safe = guard ? guard.safeRelayUrl(r) : null;
+                if (safe && relays.indexOf(safe) === -1) relays.push(safe);
             });
         }
         if (!relays.length) return Promise.resolve(null);
@@ -707,6 +861,12 @@
             };
 
             var timer = global.setTimeout(function () { finish(null); }, timeoutMs);
+            /* Every relay said "that is all I have" and no signature check is still
+               running: the note is not out there, so stop waiting for the timeout. */
+            var ended = 0, verifying = 0;
+            var maybeGiveUp = function () {
+                if (ended >= sockets.length && verifying === 0) { global.clearTimeout(timer); finish(null); }
+            };
 
             relays.forEach(function (url) {
                 var ws;
@@ -721,9 +881,27 @@
                     var msg;
                     try { msg = JSON.parse(m.data); } catch (e) { return; }
                     if (msg[0] === 'EVENT' && msg[2] && msg[2].id === id) {
-                        global.clearTimeout(timer);
-                        finish(msg[2]);
+                        var found = msg[2];
+                        /* The hinted relay is a stranger's choice, so the note it
+                           returns must carry a valid signature for that id. */
+                        if (guard && !guard.isEvent(found)) return;
+                        var accept = function () { global.clearTimeout(timer); finish(found); };
+                        if (guard) {
+                            verifying++;
+                            guard.verify(found).then(function (ok) { verifying--; if (ok) accept(); else maybeGiveUp(); });
+                        } else accept();
+                    } else if (msg[0] === 'EOSE' && !ws.__ended) {
+                        ws.__ended = true;
+                        ended++;
+                        try { ws.send(JSON.stringify(['CLOSE', msg[1]])); ws.close(); } catch (e) {}
+                        maybeGiveUp();
                     }
+                };
+                ws.onclose = function () {
+                    if (ws.__ended) return;
+                    ws.__ended = true;
+                    ended++;
+                    maybeGiveUp();
                 };
                 ws.onerror = function () {};
             });
@@ -746,14 +924,23 @@
             .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
     }
 
+    /* URLs are linked first and parked behind placeholders while NIP-19 ids are
+       resolved, then put back. Running the id pass over finished <a> tags (the
+       old order) matched the npub inside href="https://njump.me/npub1…" and
+       spliced a second tag into the attribute. The placeholder uses NUL, which
+       escapeHtml output never contains and the id regex cannot match. */
     function renderContentText(text, ev) {
-        var out = escapeHtml(String(text == null ? '' : text).trim());
+        var out = escapeHtml(String(text == null ? '' : text).trim().replace(/\u0000/g, ''));
+        var links = [];
         out = out.replace(/(https?:\/\/[^\s<]+)/gi, function (url) {
-            var href = url.replace(/&amp;/g, '&');
-            return '<a href="' + href + '" target="_blank" rel="noopener noreferrer" '
-                + 'style="color: var(--t-green); text-decoration: underline; word-break: break-all;">' + url + '</a>';
+            /* `url` is already HTML-escaped text, which is what an attribute
+               value needs. */
+            links.push('<a href="' + url + '" target="_blank" rel="noopener noreferrer" '
+                + 'style="color: var(--t-green); text-decoration: underline; word-break: break-all;">' + url + '</a>');
+            return '\u0000' + (links.length - 1) + '\u0000';
         });
-        return linkifyNostrUris(out, ev);
+        out = linkifyNostrUris(out, ev);
+        return out.replace(/\u0000(\d+)\u0000/g, function (m, i) { return links[+i]; });
     }
 
     function escapeAttr(s) {
@@ -814,8 +1001,12 @@
         shouldHideNote: shouldHideNote,
         replyParent: replyParent,
         isDirectReply: isDirectReply,
+        threadRootTag: threadRootTag,
+        buildReply: buildReply,
         quoteTargets: quoteTargets,
         nip19Decode: nip19Decode,
+        neventEncode: neventEncode,
+        buildQuote: buildQuote,
         nip19PageUrl: nip19PageUrl,
         notePageUrl: notePageUrl,
         linkifyNostrUris: linkifyNostrUris,

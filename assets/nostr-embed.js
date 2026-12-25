@@ -102,6 +102,14 @@
         return src;
     }
 
+    /* Quotes are refused above, but `&#39;` is not a quote until the HTML parser
+       decodes it, and inside an onclick it decodes BEFORE the JavaScript runs.
+       So a URL never goes into handler code: the lightbox reads the src of the
+       image it wraps (which also follows an imeta fallback swap), and the src
+       attribute itself gets its & escaped so entities stay literal. */
+    var LIGHTBOX_CALL = "openLightbox(this.querySelector('img').src)";
+    function attrUrl(url) { return String(url).replace(/&/g, '&amp;'); }
+
     /* Same as safeMediaUrl, plus an explicit http(s) requirement.
 
        The plain version is safe for URLs taken from the note body, because
@@ -153,7 +161,7 @@
                 var posterAttr = posterUrl ? ' poster="' + posterUrl + '"' : '';
                 blocks.push({ full: false, html: '<video controls class="t-video-item"' + posterAttr + '><source src="' + src + '" type="' + declared + '">' + videoFallback + '</video>' });
             } else {
-                blocks.push({ full: false, html: '<div class="t-media-item" onclick="' + imgGuard + "openLightbox('" + src + "')\"><img src=\"" + src + '"' + imageMetaAttrs(meta, src, imgAlt) + '></div>' });
+                blocks.push({ full: false, html: '<div class="t-media-item" onclick="' + imgGuard + LIGHTBOX_CALL + '"><img src="' + attrUrl(src) + '"' + imageMetaAttrs(meta, src, imgAlt) + '></div>' });
             }
             return url.substring(src.length);
         });

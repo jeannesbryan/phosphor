@@ -129,11 +129,65 @@
         return socket;
     }
 
+    /* Send a signed event and wait for the relays' verdict (NIP-01 OK frames).
+
+       "Written to a socket" is not "stored": a relay can refuse (rate limit,
+       auth-required, blocked kind) or close before reading. Pages that cleared a
+       draft on write lost the text whenever that happened. Resolves with
+         { sent, accepted: [url], rejected: [{ url, reason }], silent: [url] }
+       Listens with addEventListener so the page's onmessage is untouched. */
+    function publish(sockets, signed, opts) {
+        opts = opts || {};
+        var timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 8000;
+        var OPEN = 1;
+        var open = (sockets || []).filter(function (s) { return s && s.readyState === OPEN && typeof s.send === 'function'; });
+        var result = { sent: 0, accepted: [], rejected: [], silent: [] };
+        if (!signed || !signed.id || !open.length) return Promise.resolve(result);
+
+        return new Promise(function (resolve) {
+            var pending = open.length;
+            var done = false;
+            var listeners = [];
+            var finish = function () {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                listeners.forEach(function (l) { try { l.socket.removeEventListener('message', l.fn); } catch (e) {} });
+                listeners.forEach(function (l) { if (!l.answered) result.silent.push(l.url); });
+                resolve(result);
+            };
+            var timer = setTimeout(finish, timeoutMs);
+            open.forEach(function (socket) {
+                var entry = { socket: socket, url: socket.url || '', answered: false, fn: null };
+                entry.fn = function (event) {
+                    var frame;
+                    try { frame = JSON.parse(event.data); } catch (e) { return; }
+                    if (!Array.isArray(frame) || frame[0] !== 'OK' || frame[1] !== signed.id || entry.answered) return;
+                    entry.answered = true;
+                    if (frame[2] === true) result.accepted.push(entry.url);
+                    else result.rejected.push({ url: entry.url, reason: String(frame[3] || '') });
+                    if (--pending === 0) finish();
+                };
+                try {
+                    socket.addEventListener('message', entry.fn);
+                    listeners.push(entry);
+                    socket.send(JSON.stringify(['EVENT', signed]));
+                    result.sent++;
+                } catch (e) {
+                    entry.answered = true;
+                    result.rejected.push({ url: entry.url, reason: 'send-failed' });
+                    if (--pending === 0) finish();
+                }
+            });
+        });
+    }
+
     var api = {
         relayLabel: relayLabel,
         connectingLabel: connectingLabel,
         createPool: createPool,
-        connectRelay: connectRelay
+        connectRelay: connectRelay,
+        publish: publish
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

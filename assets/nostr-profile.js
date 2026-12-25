@@ -331,7 +331,9 @@
             sock.onmessage = function (event) {
                 try {
                     var data = JSON.parse(event.data);
-                    if (data[0] === 'EVENT' && data[2] && onEvent) onEvent(data[2]);
+                    if (data[0] !== 'EVENT' || !data[2] || !onEvent) return;
+                    if (global.NostrGuard && !global.NostrGuard.isEvent(data[2])) return;
+                    onEvent(data[2]);
                 } catch (e) { /* a malformed frame must not break the page */ }
             };
         });

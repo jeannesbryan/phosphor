@@ -230,10 +230,15 @@
         });
     }
 
+    function supportsNip(sum, nip) {
+        return Boolean(sum && Array.isArray(sum.nips) && sum.nips.indexOf(nip) !== -1);
+    }
+
     return {
         infoUrl: infoUrl,
         escapeHtml: escapeHtml,
         summarize: summarize,
+        supportsNip: supportsNip,
         renderHtml: renderHtml,
         fetchInfo: fetchInfo,
         load: load,

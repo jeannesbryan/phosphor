@@ -213,7 +213,33 @@ ok('the standard keys include the bunker uri', sess.LOGOUT_KEYS.indexOf('phospho
    which NIP-05 identities were checked from this browser. */
 ok('the standard keys include the NIP-05 cache',
     sess.LOGOUT_KEYS.indexOf('phosphor_nip05_cache_v1') !== -1);
-eq('extras are appended', sess.logoutKeys(['phosphor_following']), sess.LOGOUT_KEYS.concat(['phosphor_following']));
+eq('extras are appended', sess.logoutKeys(['phosphor_page_extra']), sess.LOGOUT_KEYS.concat(['phosphor_page_extra']));
+/* Per-account data that outlived the session on a shared machine. */
+for (const k of ['phosphor_following', 'phosphor_user_relays', 'phosphor_user_relays_at',
+                 'phosphor_user_blossom', 'phosphor_user_blossom_at', 'myReports']) {
+    ok('the standard keys include ' + k, sess.LOGOUT_KEYS.indexOf(k) !== -1);
+}
+{
+    /* The network-prefs keys must be the same names the guard writes. */
+    const guard = require('../assets/nostr-guard.js');
+    ok('every network-prefs key the guard writes is cleared on logout',
+        guard.PREF_KEYS.every(k => sess.LOGOUT_KEYS.indexOf(k) !== -1));
+    const draft = require('../assets/nostr-draft.js');
+    ok('the draft key matches a logout prefix', sess.LOGOUT_PREFIXES.some(p => draft.localKey('a'.repeat(64)).indexOf(p) === 0));
+    ok('the anonymous draft key too', sess.LOGOUT_PREFIXES.some(p => draft.localKey(null).indexOf(p) === 0));
+}
+{
+    const m = new Map([['phosphor_draft_v1:' + 'a'.repeat(64), 'x'], ['phosphor_draft_v1:anonymous', 'y'], ['unrelated', 'z'], ['phosphor_pubkey', 'p']]);
+    const storage = {
+        get length() { return m.size; },
+        key: (i) => Array.from(m.keys())[i] ?? null,
+        removeItem: (k) => { m.delete(k); }
+    };
+    sess.clearSession(storage, null, [], null);
+    ok('every per-account draft is removed', !Array.from(m.keys()).some(k => k.indexOf('phosphor_draft_v1:') === 0));
+    ok('unrelated keys are left alone', m.get('unrelated') === 'z');
+    ok('the standard keys still go', !m.has('phosphor_pubkey'));
+}
 eq('a duplicate extra is not repeated', sess.logoutKeys(['phosphor_pubkey']), sess.LOGOUT_KEYS);
 eq('no extras is just the standard list', sess.logoutKeys(), sess.LOGOUT_KEYS);
 /* The returned array must be a copy: a page mutating it would change the rule for
@@ -228,9 +254,9 @@ eq('no extras is just the standard list', sess.logoutKeys(), sess.LOGOUT_KEYS);
     const storage = { removeItem: (k) => removed.push('local:' + k) };
     const session = { removeItem: (k) => removed.push('session:' + k) };
     let reloaded = 0;
-    const r = sess.clearSession(storage, session, ['phosphor_following'], () => { reloaded++; });
+    const r = sess.clearSession(storage, session, ['phosphor_page_extra'], () => { reloaded++; });
     ok('every standard key is cleared', sess.LOGOUT_KEYS.every(k => removed.indexOf('local:' + k) !== -1));
-    ok('the extra key is cleared', removed.indexOf('local:phosphor_following') !== -1);
+    ok('the extra key is cleared', removed.indexOf('local:phosphor_page_extra') !== -1);
     ok('the temporary key is cleared from sessionStorage', removed.indexOf('session:phosphor_privkey_temp') !== -1);
     eq('the reload happens once', reloaded, 1);
     eq('nothing failed', r.failed, []);

@@ -25,7 +25,7 @@
 (function (global) {
     'use strict';
 
-    var CACHE_NAME = 'phosphor-shell-v1';
+    var CACHE_NAME = 'phosphor-shell-v3';
 
     /* The shell: what must exist for the app to open offline. Kept short on
        purpose. A missing file here fails the whole install, so this list is only
@@ -40,6 +40,7 @@
         './thread.html',
         './bookmark.html',
         './relay.html',
+        './activity.html',
         './config.json',
         './assets/terminal.css',
         './assets/terminal.js',
@@ -61,8 +62,10 @@
         './assets/nostr-login.js',
         './assets/nostr-sets.js',
         './og-image.png',
-        './assets/nostr-like.js'
-,
+        './assets/nostr-like.js',
+        './assets/nostr-guard.js',
+        './assets/vendor/marked-18.4.4.umd.js',
+        './assets/vendor/purify-3.5.2.min.js',
         './assets/blossom-auth.js',
         './assets/form-utils.js',
         './assets/nostr-article.js',
@@ -72,7 +75,9 @@
         './assets/nostr-nip05.js',
         './assets/nostr-pulse-event.js',
         './assets/nostr-relay-info.js',
-        './assets/nostr-report.js'
+        './assets/nostr-report.js',
+        './assets/nostr-outbox.js',
+        './assets/nostr-search.js'
     ];
 
     var ASSET_EXT = /\.(?:js|css|png|jpe?g|svg|ico|woff2?|webp)$/i;
@@ -179,6 +184,15 @@
                                 event.waitUntil(global.caches.open(CACHE_NAME).then(function (c) { return c.put(request, copy); }));
                             }
                             return res;
+                        }).catch(function () {
+                            /* Pages ask for /assets/x.js?v=…, the precache holds
+                               /assets/x.js. Ignoring the query is only right when
+                               the network is gone: online, a new ?v= must reach the
+                               server instead of being answered by the old file. */
+                            return global.caches.match(request, { ignoreSearch: true }).then(function (loose) {
+                                if (loose) return loose;
+                                throw new Error('offline and not cached');
+                            });
                         });
                     })
                 );

@@ -124,6 +124,25 @@ const send = () => {
     eq('a rejecting signer is reported as sign-failed', r.reason, 'sign-failed');
 }
 {
+    // the signer decides at AUTH time that nobody can sign
+    const box = send();
+    const r = await auth.respondToAuth(['AUTH', 'ch'], { relayUrl: 'wss://r.example', send: box.fn, sign: () => null });
+    eq('a signer returning null is reported as no-signer', r.reason, 'no-signer');
+    eq('and nothing was sent', box.frames.length, 0);
+}
+{
+    /* The page signer reads window.nostr when the relay asks. An extension that
+       injects after the socket opened must still be able to answer. */
+    let nostr = null;
+    const lazy = (tpl) => (nostr && nostr.signEvent) ? nostr.signEvent(tpl) : null;
+    const box = send();
+    const before = await auth.respondToAuth(['AUTH', 'ch'], { relayUrl: 'wss://r.example', send: box.fn, sign: lazy });
+    eq('before the extension arrives: no-signer', before.reason, 'no-signer');
+    nostr = { signEvent: () => signed() };
+    const after = await auth.respondToAuth(['AUTH', 'ch'], { relayUrl: 'wss://r.example', send: box.fn, sign: lazy });
+    eq('after it arrives the same signer answers', after.sent, true);
+}
+{
     // signer returns garbage
     const box = send();
     const r = await auth.respondToAuth(['AUTH', 'ch'], {
@@ -256,8 +275,11 @@ for (const name of WIRED) {
     ok(name + ': the relay socket gets AUTH-wrapped',
         /NostrAuth\.wrapSocket\(socket, url, \{/.test(src)
         || /NostrRelay\.connectRelay\(\{/.test(src));
-    ok(name + ': signs through window.nostr',
-        /sign: \(window\.nostr && window\.nostr\.signEvent\)/.test(src));
+    /* window.nostr is checked when the relay ASKS, not when the socket opens:
+       extensions often inject it after the page has started connecting. */
+    ok(name + ': signs through window.nostr, checked at AUTH time',
+        /sign: (?:OWN_RELAYS\.includes\(url\) \? )?\(tpl\) => \(currentUserPubkey && window\.nostr && window\.nostr\.signEvent\) \? window\.nostr\.signEvent\(tpl\) : null/.test(src));
+    ok(name + ': no signer is frozen at connect time', src.indexOf('sign: (window.nostr && window.nostr.signEvent) ?') === -1);
     /* The wrap must come AFTER the page's own onmessage, or there is nothing to
        wrap and the AUTH frame is still dropped. */
     if (/NostrAuth\.wrapSocket\(socket, url/.test(src)) {

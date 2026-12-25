@@ -135,6 +135,9 @@
         } catch (e) {
             return Promise.resolve({ sent: false, reason: 'sign-failed', error: String(e) });
         }
+        /* A signer may decide at call time that nobody can sign (extension not
+           injected yet, user logged out since the socket opened). */
+        if (signed === null || signed === undefined) return Promise.resolve({ sent: false, reason: 'no-signer' });
         return Promise.resolve(signed).then(function (ev) {
             if (!isUsableAuthEvent(ev, opts.relayUrl, req.challenge)) {
                 return { sent: false, reason: 'invalid-event' };

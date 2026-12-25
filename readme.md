@@ -6,18 +6,18 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 
 ## 🚀 Key Features
 *   **Minimalist Timeline:** Fetch Text Note feeds (NIP-01) in real-time without lag.
-*   **Timeline Tabs & Filtering:** Toggle seamlessly between a curated Following timeline (instantly filtered via lightweight CSS selectors based on your Kind 3 follow list) and a live Global stream.
+*   **Timeline Tabs & Full-Text Search (NIP-50):** Toggle seamlessly between a curated Following timeline (instantly filtered via lightweight CSS selectors based on your Kind 3 follow list), a live Global stream, and a dedicated **SEARCH** tab that queries NIP-50 search relays across notes, long-form articles, and profiles in descending relevance order (supporting `"exact phrases"`, `domain:`, `language:`, and `nsfw:false`). Single-relay search is also built into `relay.html`, with client-side precision filtering when the explored relay does not advertise NIP-50 in NIP-11.
 *   **Aggressive Local Caching:** Utilizes IndexedDB to cache user profiles locally, drastically reducing redundant relay queries and providing instant timeline rendering.
 *   **Proof of Work (NIP-13):** Native support for adjusting computational difficulty (up to Level 16) directly from the composer to prevent network spam, utilizing an asynchronous event loop that doesn't freeze your browser.
 *   **Notifications & Mentions:** Dedicated hub to monitor network signals, replies, mentions, reposts, and telemetry reactions targeting your node.
-*   **Secure Bookmarks (NIP-51):** Save and organize your favorite posts, articles, and threads locally via decentralized lists synced securely across your relays.
+*   **Standard Bookmarks (NIP-51):** Publishes bookmarks to standard replaceable `kind: 10003` (`e` tags for notes and `a` tags for `30023` long-form articles) for cross-client interoperability with Amethyst, Damus, Primal, and Coracle, while transparently reading and migrating legacy `kind: 30003` (`d="bookmark"`) sets without losing relay hints or NIP-44 encrypted `.content`.
 *   **Versatile Authentication:** Supports NIP-07 browser extensions (nos2x, Alby), Secure Encrypted Keys (NIP-49 / ncryptsec), NIP-46 Remote Signers (Bunker URI), and Raw Private Keys (nsec/hex) using an internal client-side signer powered by `nostr-tools`.
 *   **Quoted Notes (NIP-18):** A note that quotes another one shows the quoted note as a compact card. The quoted note is fetched from the relay named in its `q` tag, which is often not one of your own relays.
 *   **GitHub Link Cards:** A link to a repository or file on github.com renders a small card with the repo name, description, stars, language and file path. Cached locally for 6 hours; if the API is unreachable or rate-limited, the link simply stays a link.
 *   **Clean Timeline (NIP-10):** Replies stay out of the timeline and live in threads, where a note shows its replies. Quote posts are not affected — only notes that point at a parent with an `e` tag are held back. Reply counters still count every reply that arrives.
 *   **Long Form Article (NIP-23):** Read and author Markdown articles directly from the Nostr network with a built-in clean editor.
 *   **Dynamic Configuration:** Multi-relay lists and Blossom servers are easily managed externally via a `config.json` file.
-*   **Event Deletion & Editing:** Full support for replacing Long-form content (NIP-33) and editing regular Notes via Event Deletion signals (NIP-09).
+*   **Event Deletion & Editing:** Full support for updating addressable Long-form content (`30000–39999` per NIP-01) and editing regular Notes via Event Deletion signals (NIP-09).
 *   **Rich Media Support & Multi-Upload:** Automatically detects and renders inline image URLs and video formats (mp4, webm, ogg), and turns a standalone YouTube link into a full-width click-to-load player — thumbnail first, no iframe, no third-party script, and no YouTube cookie until you press play. Links sitting mid-sentence are left as plain links. Supported on the timeline, profile, bookmarks, relay explorer, threads, notifications, and long-form articles. Supports uploading up to 4 media files simultaneously via Blossom servers, neatly rendered in a responsive grid. The rule set lives once in `assets/nostr-embed.js` and is shared by all pages; when an event describes its media (NIP-92) that description is used, and when it does not, rendering is exactly what it always was.
 *   **Content Warning (NIP-36):** Toggle NSFW tags easily on the composer and auto-blurs sensitive incoming feeds with a click-to-reveal interface.
 *   **NIP-19 Entity Support:** Automatically parses Nostr links (naddr, npub, note, nevent) into interactive embeds.
@@ -35,7 +35,8 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Multi-Relay Connection:** Pull and broadcast data across multiple relays independently and simultaneously.
 *   **Targeted Relay Explorer:** Click on any verified NIP-05 domain on a user's profile to instantly open a dedicated timeline isolated to that specific node/instance.
 *   **Mute / Block List (NIP-51):** Seamlessly block noisy nodes or spam with synchronized Muted Lists (Kind 10000) that automatically filter out unwanted content across devices.
-*   **Nomadic Network Preferences (NIP-65):** Automatically syncs and applies your custom relay network topology (Kind 10002) upon login, overriding static configurations for true portability.
+*   **Outbox / Inbox Relay Routing (NIP-65):** Full NIP-65 gossip routing (`assets/nostr-outbox.js`): expands profile, thread, and article queries to the target author's `write` relays, fans out published notes, replies, quotes, and articles to tagged recipients' `read` (inbox) relays plus the author's own `write` relays, and includes an interactive `kind: 10002` (`BOTH` / `WRITE` / `READ`) relay list editor that broadcasts across active relays and discovery indexers (`purplepag.es`, `relay.nostr.net`).
+*   **EOSE Completeness Hints (NIP-67):** Honors `["EOSE", subId, ["finish" | "more" | "auth"]]` hints across pagination (`assets/nostr-paginate.js`) and replaceable list gates (`assets/nostr-sets.js`): closes one-shot paging subscriptions cleanly on EOSE, avoids extra empty page trips when every relay reports `finish`, and holds list edit gates when a relay reports `auth` so NIP-42 authentication can finish before a list is modified.
 *   **Activity & Sport Telemetry Tracking:** Native rendering for outdoor fitness events (Kind 30311 & 33400). Automatically calculates Avg Pace or Avg Speed based on the activity type, acting as a decentralized, text-based alternative to Strava on the Nostr network.
 
 ## 🛠️ Installation & Usage
@@ -79,19 +80,52 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-node tests/nostr-embed.test.mjs      # 130 assertions
-node tests/nostr-note.test.mjs       # 157 assertions
-node tests/blossom-auth.test.mjs     # 100 assertions
-node tests/nostr-like.test.mjs       # 133 assertions
-node tests/reply-thread.test.mjs     # 20 assertions
-node tests/nostr-nip05.test.mjs      # 79 assertions
-node tests/nostr-relay-info.test.mjs # 66 assertions
-node tests/nostr-imeta.test.mjs      # 122 assertions
-node tests/nostr-count.test.mjs      # 118 assertions
-node tests/nostr-comment.test.mjs    # 82 assertions
-node tests/nostr-report.test.mjs     # 117 assertions
-node tests/nostr-article.test.mjs    # 34 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 34 files, 3503 assertions
+
+node tests/nostr-guard.test.mjs         # 332 assertions
+node tests/nostr-note.test.mjs          # 235 assertions
+node tests/nostr-session.test.mjs       # 173 assertions
+node tests/nostr-profile.test.mjs       # 160 assertions
+node tests/nostr-media-event.test.mjs   # 157 assertions
+node tests/nostr-sets.test.mjs          # 137 assertions
+node tests/nostr-like.test.mjs          # 133 assertions
+node tests/nostr-embed.test.mjs         # 130 assertions
+node tests/nostr-imeta.test.mjs         # 122 assertions
+node tests/nostr-count.test.mjs         # 118 assertions
+node tests/nostr-report.test.mjs        # 117 assertions
+node tests/nostr-auth.test.mjs          # 114 assertions
+node tests/nostr-pulse-event.test.mjs   # 112 assertions
+node tests/nostr-login.test.mjs         # 111 assertions
+node tests/blossom-auth.test.mjs        # 100 assertions
+node tests/nostr-paginate.test.mjs      # 96 assertions
+node tests/nostr-relay.test.mjs         # 94 assertions
+node tests/nostr-comment.test.mjs       # 82 assertions
+node tests/nostr-util.test.mjs          # 82 assertions
+node tests/nostr-card.test.mjs          # 80 assertions
+node tests/nostr-nip05.test.mjs         # 79 assertions
+node tests/sw.test.mjs                  # 79 assertions
+node tests/og-image.test.mjs            # 78 assertions
+node tests/nostr-auth-state.test.mjs    # 72 assertions
+node tests/nostr-relay-info.test.mjs    # 68 assertions
+node tests/nostr-draft.test.mjs         # 64 assertions
+node tests/nostr-feed-card.test.mjs     # 63 assertions
+node tests/nostr-nip27.test.mjs         # 63 assertions
+node tests/nostr-article.test.mjs       # 50 assertions
+node tests/reply-thread.test.mjs        # 47 assertions
+node tests/terminal-utilities.test.mjs  # 46 assertions
+node tests/nostr-outbox.test.mjs        # 44 assertions
+node tests/nostr-search.test.mjs        # 36 assertions
+node tests/nostr-notif-order.test.mjs   # 29 assertions
 ```
+
+`tests/nostr-guard.test.mjs` covers the checks every incoming event goes
+through before a page trusts it. It checks the event shape and signature, and
+that relay, Blossom and link URLs are safe even when a stranger wrote them. It
+checks that a NIP-09 deletion only removes the deleter's own events, and that a
+NIP-57 zap counts the invoice amount only when the bolt11 and the `amount` tag
+agree. It also checks how the pages are wired: quotes and replies go through
+`buildQuote` and `buildReply`, list edits wait until the latest list has
+arrived, the pages can be zoomed, and one-shot sockets close at EOSE.
 
 `tests/nostr-article.test.mjs` covers the article title rule. The renderer
 always prints the title from the `title` tag, then renders the body through

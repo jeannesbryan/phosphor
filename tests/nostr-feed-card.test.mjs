@@ -17,6 +17,7 @@ const root = new URL('../', import.meta.url);
 globalThis.window = globalThis;
 globalThis.NostrUtil = require('../assets/nostr-util.js');
 globalThis.NostrCard = require('../assets/nostr-card.js');
+globalThis.NostrGuard = require('../assets/nostr-guard.js');
 
 /* Media/article/pulse/link modules are stubbed on purpose: their real behaviour is
    covered by their own test files. Here they only need to answer in the shapes the
@@ -289,6 +290,31 @@ const note = (over) => Object.assign({
     ok('an article card renders', card !== null);
     ok('it points at notes.html with the slug',
         card.innerHTML.indexOf('notes.html?d=my-slug') !== -1 || card.innerHTML.indexOf('d=my-slug') !== -1);
+}
+/* The cover image and the d tag are a stranger's strings. Both used to be pasted
+   raw into markup (zero-click XSS through the image tag on the timeline). */
+{
+    const breakout = '"><img src=x onerror=alert(1)>';
+    const ev = note({ kind: 30023, content: 'body', tags: [['d', "x');alert(1);//"], ['title', 'T'], ['image', breakout]] });
+    const card = fc.renderFeedCard(ev, null, baseCtx());
+    ok('a cover image that is not a URL is dropped', card.innerHTML.indexOf('onerror=alert') === -1);
+    ok('no cover block is drawn for it', card.innerHTML.indexOf('Cover Article') === -1);
+    ok('the d tag never reaches handler code', card.innerHTML.indexOf("alert(1);//')") === -1);
+    ok('copyNaddr reads the d tag from a data attribute', card.innerHTML.indexOf('this.dataset.d)') !== -1);
+    ok('the edit link URL-encodes the d tag', card.innerHTML.indexOf('compose.html?d=x\')%3Balert(1)%3B%2F%2F') !== -1);
+}
+{
+    const ev = note({ kind: 30023, content: 'body', tags: [['d', 's'], ['image', 'javascript:alert(1)']] });
+    const card = fc.renderFeedCard(ev, null, baseCtx());
+    ok('a javascript: cover image is dropped', card.innerHTML.indexOf('javascript:') === -1);
+}
+{
+    const url = 'https://img.example/a.png?x=1&y=2';
+    const ev = note({ kind: 30023, content: 'body', tags: [['d', 's'], ['image', url]] });
+    const card = fc.renderFeedCard(ev, null, baseCtx());
+    ok('a normal cover image is kept, escaped', card.innerHTML.indexOf('src="https://img.example/a.png?x=1&amp;y=2"') !== -1);
+    ok('the lightbox reads the image src instead of an interpolated URL',
+        card.innerHTML.indexOf("openLightbox(this.querySelector('img').src)") !== -1 && card.innerHTML.indexOf("openLightbox('") === -1);
 }
 
 // ------------------------------------------------------------ robustness

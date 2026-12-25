@@ -363,6 +363,156 @@ ok('quotes are escaped', note.renderContentText('a "b" \'c\'', { tags: [] }).ind
 ok('NIP-19 ids are resolved too',
     note.renderContentText('nostr:' + NPUB, null).indexOf('profile.html?pubkey=' + MAIN_PK) !== -1);
 eq('escapeHtml matches the pages', note.escapeHtml('<a>&"\''), '&lt;a&gt;&amp;&quot;&#039;');
+/* A web link that contains a NIP-19 id. The id pass used to run over the
+   finished <a> tag and splice a second tag into its href attribute. */
+{
+    const njump = 'https://njump.me/' + NPUB;
+    const html = note.renderContentText('see ' + njump + ' ok', { tags: [] });
+    ok('a URL with an npub inside stays one intact link', html.indexOf('<a href="' + njump + '"') !== -1);
+    eq('exactly one anchor is produced for it', (html.match(/<a /g) || []).length, 1);
+    ok('no tag is spliced into the href', !/href="[^"]*</.test(html));
+    ok('the link text is still the full URL', html.indexOf('>' + njump + '</a>') !== -1);
+    const both = note.renderContentText(njump + ' and nostr:' + NPUB, null);
+    eq('a URL and a separate nostr: ref give two links', (both.match(/<a /g) || []).length, 2);
+    ok('the separate ref still resolves to the profile page', both.indexOf('href="profile.html?pubkey=' + MAIN_PK) !== -1);
+    ok('an & in a URL stays escaped inside the attribute',
+        note.renderContentText('https://a.example/?a=1&b=2', { tags: [] }).indexOf('href="https://a.example/?a=1&amp;b=2"') !== -1);
+    ok('a NUL in the content cannot fake a placeholder',
+        note.renderContentText('x\u00000\u0000 https://a.example/', { tags: [] }).indexOf('\u0000') === -1);
+}
+/* A private key pasted into a note must stay inert text. */
+{
+    const NSEC_TXT = 'nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5';
+    const html = note.renderContentText('oops ' + NSEC_TXT, { tags: [] });
+    ok('an nsec is not turned into a link', html.indexOf('<a') === -1);
+    ok('an nsec with the nostr: prefix is not linked either', note.linkifyNostrUris('nostr:' + NSEC_TXT, null).indexOf('<a') === -1);
+    ok('the nsec text stays visible', html.indexOf(NSEC_TXT) !== -1);
+}
+
+// ============ 11b. NIP-18 quote and NIP-10 reply building ============
+console.log('--- 11b. buildQuote / buildReply ---');
+{
+    const ID = 'e'.repeat(64), AUTH = 'f'.repeat(64);
+    const enc = note.neventEncode({ id: ID, relays: ['wss://r.example.com'], author: AUTH, kind: 1 });
+    ok('neventEncode produces an nevent', /^nevent1[02-9ac-hj-np-z]+$/.test(enc));
+    const back = note.nip19Decode(enc);
+    eq('it round-trips the id', back && back.id, ID);
+    eq('the relay hint', back && back.relays, ['wss://r.example.com']);
+    eq('the author', back && back.author, AUTH);
+    eq('and the kind', back && back.kind, 1);
+    eq('a bad id gives null', note.neventEncode({ id: 'xyz' }), null);
+    const bare = note.nip19Decode(note.neventEncode({ id: ID }));
+    eq('an id-only nevent round-trips', bare && bare.id, ID);
+    /* The real quote from the relay must survive our own encoder too. */
+    const real = note.nip19Decode('nevent1qqsy5cmydkpsx4jk4z9ac25ljzevfr3uladylnnl37udtgpe7ny6z4cpz4mhxue69uhhyetvv9ujuerpd46hxtnfduhsygrceeh65u3xgwrjsnny0wnf8zv4wd0v3374ckn9wdl92yc0qf3s05psgqqqqqqs99p39m');
+    eq('re-encoding a real nevent gives the same string',
+        note.neventEncode({ id: real.id, relays: real.relays, author: real.author, kind: real.kind }),
+        'nevent1qqsy5cmydkpsx4jk4z9ac25ljzevfr3uladylnnl37udtgpe7ny6z4cpz4mhxue69uhhyetvv9ujuerpd46hxtnfduhsygrceeh65u3xgwrjsnny0wnf8zv4wd0v3374ckn9wdl92yc0qf3s05psgqqqqqqs99p39m');
+
+    const q = note.buildQuote({ id: ID, pubkey: AUTH, kind: 1 }, '  nice  ', ['javascript:x', 'wss://r.example.com']);
+    eq('a quote carries a q tag with relay and author', q.tags[0], ['q', ID, 'wss://r.example.com', AUTH]);
+    ok('a quote has no e tag (clients read that as a reply)', !q.tags.some(t => t[0] === 'e'));
+    ok('the quoted author is notified', q.tags.some(t => t[0] === 'p' && t[1] === AUTH));
+    ok('the text references an nevent, not a bare hex id', /^nice\n\nnostr:nevent1/.test(q.content) && q.content.indexOf('nostr:' + ID) === -1);
+    eq('the reference decodes to the quoted id', note.nip19Decode(q.content.split('nostr:')[1]).id, ID);
+    eq('the shared quote reader sees it', note.quoteTargets({ tags: q.tags }).map(t => t.id), [ID]);
+    ok('a quote with no text is just the reference', /^nostr:nevent1/.test(note.buildQuote({ id: ID, pubkey: AUTH, kind: 1 }, '', []).content));
+    eq('a target with a bad id gives null', note.buildQuote({ id: 'x' }, 'a', []), null);
+
+    const ME = '1'.repeat(64), ROOT = '2'.repeat(64), MID = '3'.repeat(64), OTHER = '4'.repeat(64);
+    const top = { id: ROOT, pubkey: AUTH, kind: 1, tags: [] };
+    const r1 = note.buildReply(top, ['wss://r.example.com'], ME);
+    eq('a reply to a top-level note marks it root', r1.tags[0], ['e', ROOT, 'wss://r.example.com', 'root', AUTH]);
+    eq('and is kind 1', r1.kind, 1);
+    ok('the author is tagged', r1.tags.some(t => t[0] === 'p' && t[1] === AUTH));
+    ok('there is no empty p tag', !r1.tags.some(t => t[0] === 'p' && !t[1]));
+
+    const nested = { id: MID, pubkey: OTHER, kind: 1, tags: [['e', ROOT, 'wss://x.example.com', 'root', AUTH], ['p', AUTH], ['p', ME]] };
+    const r2 = note.buildReply(nested, [], ME);
+    eq('a reply to a reply keeps the thread root', r2.tags[0], ['e', ROOT, 'wss://x.example.com', 'root', AUTH]);
+    eq('and marks the parent as reply', r2.tags[1], ['e', MID, '', 'reply', OTHER]);
+    eq('the parent author and the earlier participants are notified, not me',
+        r2.tags.filter(t => t[0] === 'p').map(t => t[1]), [OTHER, AUTH]);
+    eq('the page reader sees the parent as the direct parent', note.replyParent({ tags: r2.tags }), MID);
+    ok('so it is a level-one reply on the parent\'s thread page', note.isDirectReply({ tags: r2.tags }, MID));
+    ok('and not on the root page', !note.isDirectReply({ tags: r2.tags }, ROOT));
+
+    const legacy = { id: MID, pubkey: OTHER, kind: 1, tags: [['e', ROOT], ['e', '5'.repeat(64)]] };
+    eq('an old positional reply: the first e is the root', note.buildReply(legacy, [], ME).tags[0].slice(0, 4), ['e', ROOT, '', 'root']);
+    eq('a parent that is not loaded gives null', note.buildReply(null, [], ME), null);
+
+    globalThis.NostrComment = require('../assets/nostr-comment.js');
+    const pic = { id: MID, pubkey: OTHER, kind: 20, tags: [] };
+    const c1 = note.buildReply(pic, ['wss://r.example.com'], ME);
+    eq('a reply to a picture is a NIP-22 comment', c1 && c1.kind, 1111);
+    ok('with the root scope in uppercase', c1.tags.some(t => t[0] === 'E' && t[1] === MID) && c1.tags.some(t => t[0] === 'K' && t[1] === '20'));
+    ok('and the thread page sees it as a direct comment', globalThis.NostrComment.isDirectComment({ kind: 1111, tags: c1.tags }, MID));
+    const c2 = note.buildReply({ id: ROOT, pubkey: AUTH, kind: 1111, tags: c1.tags }, [], ME);
+    ok('a reply to a comment keeps the original root', c2.tags.some(t => t[0] === 'E' && t[1] === MID));
+    ok('and points its parent at the comment', c2.tags.some(t => t[0] === 'e' && t[1] === ROOT) && c2.tags.some(t => t[0] === 'k' && t[1] === '1111'));
+    const art = note.buildReply({ id: MID, pubkey: OTHER, kind: 30023, tags: [['d', 'slug']] }, [], ME);
+    ok('an article comment carries its address', art.tags.some(t => t[0] === 'A' && t[1] === '30023:' + OTHER + ':slug'));
+    eq('a comment on an external URL cannot be answered here',
+        note.buildReply({ id: ROOT, pubkey: AUTH, kind: 1111, tags: [['I', 'https://x'], ['K', 'web'], ['i', 'https://x'], ['k', 'web']] }, [], ME), null);
+    delete globalThis.NostrComment;
+}
+
+// ============ 11c. fetchEventById: verified, and no idle sockets ============
+console.log('--- 11c. fetchEventById ---');
+{
+    const ID = '9'.repeat(64);
+    const made = [];
+    /* script(url) -> what the relay answers to the REQ: an event, or nothing. */
+    let script = () => null;
+    class FakeWS {
+        constructor(url) { this.url = url; this.sent = []; this.closed = false; made.push(this); setTimeout(() => this.onopen && this.onopen(), 0); }
+        send(s) {
+            this.sent.push(s);
+            const f = JSON.parse(s);
+            if (f[0] !== 'REQ') return;
+            const ev = script(this.url);
+            setTimeout(() => {
+                if (ev) this.onmessage && this.onmessage({ data: JSON.stringify(['EVENT', f[1], ev]) });
+                this.onmessage && this.onmessage({ data: JSON.stringify(['EOSE', f[1]]) });
+            }, 1);
+        }
+        close() { if (this.closed) return; this.closed = true; setTimeout(() => this.onclose && this.onclose(), 0); }
+    }
+    const realWS = globalThis.WebSocket;
+    globalThis.WebSocket = FakeWS;
+    globalThis.NostrGuard = require('../assets/nostr-guard.js');
+    note.setRelays(['wss://a.example.com', 'wss://b.example.com']);
+
+    const t0 = Date.now();
+    const none = await note.fetchEventById(ID, 5000);
+    eq('a note no relay has resolves to null', none, null);
+    ok('without waiting for the timeout once every relay sent EOSE', Date.now() - t0 < 1000);
+    ok('every socket sent CLOSE and was closed', made.every(w => w.closed && w.sent.some(s => JSON.parse(s)[0] === 'CLOSE')));
+
+    const good = { id: ID, pubkey: 'a'.repeat(64), sig: 'b'.repeat(128), kind: 1, created_at: 1, content: 'hi', tags: [] };
+    NostrGuard.setVerifier(() => true);
+    script = (url) => url === 'wss://b.example.com' ? good : null;
+    eq('a signed note from one relay is returned', (await note.fetchEventById(ID, 5000) || {}).content, 'hi');
+
+    NostrGuard.setVerifier(() => false);
+    const t1 = Date.now();
+    eq('a forged note is not returned', await note.fetchEventById(ID, 5000), null);
+    ok('and the failed check does not leave the fetch hanging', Date.now() - t1 < 1000);
+
+    script = () => Object.assign({}, good, { id: ID, pubkey: '"><img>' });
+    NostrGuard.setVerifier(() => true);
+    eq('a malformed note is not returned', await note.fetchEventById(ID, 5000), null);
+
+    made.length = 0;
+    script = () => null;
+    await note.fetchEventById(ID, 300, ['ws://192.168.1.1', 'wss://router', 'wss://hint.example.com']);
+    eq('only the safe relay hint is contacted', made.map(w => w.url).sort(), ['wss://a.example.com', 'wss://b.example.com', 'wss://hint.example.com']);
+
+    note.setRelays([]);
+    NostrGuard.setVerifier(null);
+    delete globalThis.NostrGuard;
+    globalThis.WebSocket = realWS;
+}
 
 // ============ 12. page wiring: ten call sites, and no copy left ============
 console.log('--- 12. page wiring ---');
@@ -387,6 +537,18 @@ eq('ten text pipelines use the shared rule', calls, 10);
    pages without gaining NIP-19 resolution. renderContentText count above is the
    guard that the ten real pipelines did not change. */
 eq('the hand-written linkify copies are gone from the pages', copies, 0);
+for (const p of PAGES) {
+    const html = readFileSync(join(root, p), 'utf8');
+    if (html.indexOf('sendQuoteBtn.addEventListener') === -1) continue;
+    ok(p + ': quotes are built by NostrNote.buildQuote', /NostrNote\.buildQuote\(quoteTargetEvent, quoteText,/.test(html));
+    ok(p + ': no hand-built quote with an e tag is left', html.indexOf('["e", quoteTargetEvent.id, "", "quote"]') === -1);
+    ok(p + ': no bare nostr:<hex> reference is left', html.indexOf('nostr:${quoteTargetEvent.id}') === -1);
+}
+{
+    const thread = readFileSync(join(root, 'thread.html'), 'utf8');
+    ok('thread.html builds reply tags with NostrNote.buildReply', /NostrNote\.buildReply\(parentEvent, RELAYS, currentUserPubkey\)/.test(thread));
+    ok('thread.html no longer marks the parent as root by hand', thread.indexOf('[["e", postId, "", "root"]') === -1);
+}
 ok('NostrCard.renderText does not resolve NIP-19 ids',
     !/nip19|npub1|note1/.test(readFileSync(join(root, 'assets', 'nostr-card.js'), 'utf8')));
 

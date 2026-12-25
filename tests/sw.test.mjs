@@ -60,10 +60,11 @@ ok('the cache name carries a version', /-v\d+$/.test(sw.CACHE_NAME));
 
 /* Every page must be precached, or it cannot open offline. */
 {
-    const pages = ['index.html', 'compose.html', 'notifications.html', 'notes.html',
-        'profile.html', 'thread.html', 'bookmark.html', 'relay.html'];
+    const { readdirSync } = require('node:fs');
+    const pages = readdirSync(root).filter(f => f.endsWith('.html'));
     const missing = pages.filter(p => !sw.PRECACHE.some(e => e.endsWith('/' + p)));
-    eq('all eight pages are precached', missing, []);
+    eq('every page on disk is precached', missing, []);
+    ok('activity.html is among them (it was the one left out)', sw.PRECACHE.includes('./activity.html'));
 }
 /* Files that do not exist would be a silent gap; check each precached asset name
    against the disk so a rename cannot quietly break offline mode. */
@@ -83,6 +84,21 @@ ok('the cache name carries a version', /-v\d+$/.test(sw.CACHE_NAME));
     const onDisk = readdirSync(join(root, 'assets')).filter(f => f.endsWith('.js'));
     const missing = onDisk.filter(f => !sw.PRECACHE.some(e => e.endsWith('/assets/' + f)));
     eq('every shared module is precached', missing, []);
+    const vendor = readdirSync(join(root, 'assets', 'vendor')).filter(f => f.endsWith('.js'));
+    eq('every vendored library is precached',
+        vendor.filter(f => !sw.PRECACHE.some(e => e.endsWith('/assets/vendor/' + f))), []);
+}
+
+/* Pages load assets with a ?v= query while the precache stores the bare path, so
+   an exact cache match misses on the first offline visit. The worker falls back
+   to an ignoreSearch match, but only after the network has failed. */
+{
+    const src = readFileSync(join(root, 'sw.js'), 'utf8');
+    const cacheFirst = src.slice(src.indexOf("mode === 'cache-first'"), src.indexOf('network-first, fall back'));
+    ok('cache-first falls back to an ignoreSearch match', /ignoreSearch: true/.test(cacheFirst));
+    ok('the loose match is only tried after fetch fails',
+        /fetch\(request\)[\s\S]*\.catch\(function \(\) \{[\s\S]*ignoreSearch: true/.test(cacheFirst));
+    ok('the cache version moved on with the new precache list', sw.CACHE_NAME !== 'phosphor-shell-v1');
 }
 
 // ------------------------------------------------------------ worker wiring
@@ -100,7 +116,7 @@ ok('the cache name carries a version', /-v\d+$/.test(sw.CACHE_NAME));
 
 /* Every page must register the worker, or none of this runs. */
 {
-    const PAGES = ['index.html', 'compose.html', 'notifications.html', 'notes.html', 'profile.html', 'thread.html', 'bookmark.html', 'relay.html'];
+    const PAGES = ['index.html', 'compose.html', 'notifications.html', 'notes.html', 'profile.html', 'thread.html', 'bookmark.html', 'relay.html', 'activity.html'];
     for (const p of PAGES) {
         const src = readFileSync(join(root, p), 'utf8');
         ok(p + ': registers the service worker',

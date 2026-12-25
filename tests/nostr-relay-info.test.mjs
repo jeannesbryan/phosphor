@@ -165,8 +165,10 @@ function fakePanel() {
     return p;
 }
 let panel = fakePanel();
-let sum = await relayInfo.load('wss://relay.example', panel, { fetchImpl: fetchOk({ name: 'R', supported_nips: [1, 11] }) });
+let sum = await relayInfo.load('wss://relay.example', panel, { fetchImpl: fetchOk({ name: 'R', supported_nips: [1, 11, 50, 67] }) });
 eq('load returns the summary', sum && sum.name, 'R');
+ok('supportsNip detects advertised NIP-50 and NIP-67', relayInfo.supportsNip(sum, 50) && relayInfo.supportsNip(sum, 67));
+ok('supportsNip returns false for unadvertised NIPs or null', !relayInfo.supportsNip(sum, 99) && !relayInfo.supportsNip(null, 50));
 ok('load renders into the panel', panel.innerHTML.indexOf('RELAY_INFO') !== -1);
 
 panel = fakePanel();

@@ -240,8 +240,10 @@
         if (fbs.length) {
             attrs += " data-fb='" + esc(JSON.stringify(fbs)) + "' onerror=\"window.NostrImeta&&window.NostrImeta.retry(this)\"";
         }
-        return '<div class="t-media-item" onclick="' + (guard || '') + "openLightbox('" + p.url + "')\">" +
-               '<img src="' + p.url + '"' + attrs + '></div>';
+        /* The URL stays out of the handler: an entity like &#39; would be decoded
+           into a real quote before the onclick code is parsed. */
+        return '<div class="t-media-item" onclick="' + (guard || '') + "openLightbox(this.querySelector('img').src)\">" +
+               '<img src="' + p.url.replace(/&/g, '&amp;') + '"' + attrs + '></div>';
     }
 
     /* Gallery for kind 20. Falls back to the text assembler when an event

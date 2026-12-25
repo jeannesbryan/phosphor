@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Phosphor - Activity Tracker</title>
     <meta name="description" content="Phosphor Activity - Parse GPX and broadcast sports tracking stats to the Nostr network.">
     <!-- Link preview: without this a shared Phosphor link shows no image. -->
@@ -27,15 +27,16 @@
     <style>.hidden { display: none !important; } select.t-input option { background: var(--bg-base); color: inherit; } button:disabled { cursor: not-allowed; opacity: 0.5; }</style>
     <script src="/assets/form-utils.js?v=20261011g"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
+    <script src="/assets/nostr-guard.js?v=20261225b"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261116a"></script>
+    <script src="/assets/nostr-session.js?v=20261225b"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
     <script src="/assets/nostr-login.js?v=20261116a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261116a"></script>
+    <script src="/assets/nostr-relay.js?v=20261225b"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -64,7 +65,7 @@
     <script>
         let RELAYS = []; let currentUserPubkey = localStorage.getItem('phosphor_pubkey') || null; let relayStatusMap = {}; let relayPool = null; let activeSockets = [];
         const navLoginBtn = document.getElementById('navLoginBtn'); const navUnlockBtn = document.getElementById('navUnlockBtn'); const navBookmarkBtn = document.getElementById('navBookmarkBtn'); const navNotifBtn = document.getElementById('navNotifBtn'); const logoutBtn = document.getElementById('logoutBtn'); const relayStatusBtn = document.getElementById('relayStatusBtn'); const relayModal = document.getElementById('relayModal'); const relayListContainer = document.getElementById('relayListContainer'); const editorContainer = document.getElementById('editorContainer');
-        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); RELAYS = savedRelays ? JSON.parse(savedRelays) : (config.relays || []); await checkLocalSessions(); updateAuthState(); connectMultiRelays(); } catch (e) {} }
+        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); await checkLocalSessions(); updateAuthState(); connectMultiRelays(); } catch (e) {} }
         function setupLocalNostrMock(pubkeyHex, secretKeyBytes, nostrTools) {
             /* Rule lives in assets/nostr-session.js. */
             return window.NostrSession.installLocalSigner(pubkeyHex, secretKeyBytes, nostrTools);
@@ -130,6 +131,8 @@
         function connectMultiRelays() { relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0; RELAYS.forEach(url => { relayStatusMap[url] = false; let socket = new WebSocket(url); socket.onopen = function() { relayPool.markOnline(url); }; socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); }; activeSockets.push(socket); }); }
 
         function escapeHtml(str) { return window.NostrUtil.escapeHtml(str); }
+        function openRelayModal() { let htmlContent = ""; RELAYS.forEach(url => { let isOnline = relayStatusMap[url] === true; let statusBadge = isOnline ? '<span class="text-success">[ONLINE]</span>' : '<span class="text-danger">[OFFLINE]</span>'; htmlContent += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><span>${escapeHtml(url)}</span> ${statusBadge}</div>`; }); document.getElementById('relayListContainer').innerHTML = htmlContent; document.getElementById('relayModal').style.display = 'flex'; }
+        function closeRelayModal() { document.getElementById('relayModal').style.display = 'none'; }
         const gpxInput = document.getElementById('gpxFileInput'); const gpxFileNameDisplay = document.getElementById('gpxFileNameDisplay'); const publishBtn = document.getElementById('publishBtn'); const statsPreview = document.getElementById('statsPreviewContainer'); const activityTypeSelect = document.getElementById('activityType'); let parsedActivityData = null;
 
         function calculateDistance(lat1, lon1, lat2, lon2) { const R = 6371; const dLat = (lat2 - lat1) * Math.PI / 180; const dLon = (lon2 - lon1) * Math.PI / 180; const a = Math.sin(dLat/2) * Math.sin(dLat/2) + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon/2) * Math.sin(dLon/2); const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a)); return R * c; }
@@ -167,10 +170,42 @@
             const activityTitle = document.getElementById('activityTitle').value.trim(); const activityType = activityTypeSelect.value; const notes = document.getElementById('activityNote').value.trim(); const clientApp = document.getElementById('detectedClient').value;
             let tags = [ ["title", activityTitle || `${activityType} Workout`], ["activity_type", activityType.toLowerCase()], ["distance", parsedActivityData.distance, "km"], ["duration", parsedActivityData.duration], ["elevation_gain", parsedActivityData.elevation, "m"], ["client", clientApp] ];
             let rawEvent = { kind: 1301, created_at: Math.floor(Date.now() / 1000), tags: tags, content: notes || `Completed a ${parsedActivityData.distance} km ${activityType.toLowerCase()} in ${parsedActivityData.duration}.`, pubkey: currentUserPubkey };
-            try { publishBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (sentCount > 0) { alert(`> SUCCESS: Activity Broadcasted to ${sentCount} relays via ${clientApp}!`); window.location.href = `profile.html?pubkey=${currentUserPubkey}`; } else { alert('> ERROR: No relays connected to broadcast.'); publishBtn.textContent = '> BROADCAST_ACTIVITY'; } } catch (err) { alert('> ERROR: Failed to sign/broadcast event.'); publishBtn.textContent = '> BROADCAST_ACTIVITY'; }
+            try {
+                publishBtn.textContent = '> SIGNING...'; publishBtn.disabled = true;
+                let signedEvent = await window.nostr.signEvent(rawEvent);
+                publishBtn.textContent = '> WAITING_FOR_RELAYS...';
+                let r = await window.NostrRelay.publish(activeSockets, signedEvent);
+                if (r.accepted.length > 0) {
+                    alert(`> SUCCESS: Activity stored by ${r.accepted.length} of ${r.sent} relays via ${clientApp}!`);
+                    window.location.href = `profile.html?pubkey=${currentUserPubkey}`;
+                } else {
+                    let why = r.sent === 0 ? 'No relays connected to broadcast.'
+                        : r.rejected.length ? 'Relays refused the activity: ' + r.rejected.map(x => x.reason || 'no reason').join('; ')
+                        : 'No relay confirmed the activity.';
+                    alert('> ERROR: ' + why);
+                    publishBtn.textContent = '> BROADCAST_ACTIVITY'; publishBtn.disabled = false;
+                }
+            } catch (err) { alert('> ERROR: Failed to sign/broadcast event.'); publishBtn.textContent = '> BROADCAST_ACTIVITY'; publishBtn.disabled = false; }
         });
 
         window.addEventListener('DOMContentLoaded', loadConfig);
     </script>
+<script>
+    /* Same registration as the other pages: without it, a visit that starts here
+       never installs or updates the offline shell. */
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+        let reloadingForNewWorker = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (reloadingForNewWorker) return;
+            reloadingForNewWorker = true;
+            window.location.reload();
+        });
+        window.addEventListener('load', function () {
+            navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {
+                try { reg.update(); } catch (e) {}
+            }).catch(function () {});
+        });
+    }
+</script>
 </body>
 </html>

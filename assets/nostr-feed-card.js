@@ -63,8 +63,9 @@
         if (typeof ctx.requestProfileInfo !== 'function') ctx.requestProfileInfo = function () {};
         if (typeof ctx.updateMetricsUI !== 'function') ctx.updateMetricsUI = function () {};
 
+            let idPrefix = typeof ctx.idPrefix === 'string' ? ctx.idPrefix : 'post-';
             let renderId = repostEv ? repostEv.id : ev.id;
-            if (ctx.document.getElementById(`post-${renderId}`)) return;
+            if (ctx.document.getElementById(`${idPrefix}${renderId}`)) return;
             
             // Unexpired check through the shared module; the badge itself comes
             // from NostrPulseEvent.describe() further down.
@@ -101,7 +102,7 @@
             let blurClass = isNSFW ? 't-spoiler' : '';
             let nsfwBadgeHtml = isNSFW ? `<div class="t-badge text-success mb-2">> CONTENT_WARNING: ${escapeHtml(nsfwReason)}</div>` : "";
 
-            let card = ctx.document.createElement('div'); card.id = `post-${renderId}`;
+            let card = ctx.document.createElement('div'); card.id = `${idPrefix}${renderId}`;
             card.dataset.time = repostEv ? repostEv.created_at : ev.created_at;
             card.dataset.author = repostEv ? repostEv.pubkey : ev.pubkey;
             if (ctx.myFollowing.has(card.dataset.author)) card.classList.add('is-followed');
@@ -173,7 +174,10 @@
                 let title = "Untitled Article"; let summary = ""; let coverImg = "";
                 ev.tags.forEach(t => { if (t[0] === "title") title = t[1]; if (t[0] === "summary") summary = t[1]; if (t[0] === "image") coverImg = t[1]; });
 
-                let coverHtml = coverImg ? `<div class="t-media-item w-100 ${blurClass}" onclick="if(this.classList.contains('t-spoiler')){this.classList.remove('t-spoiler'); event.stopPropagation();} else {openLightbox('${coverImg}');}"><img src="${coverImg}" alt="Cover Article"></div>` : "";
+                /* The image tag is a stranger's string: it must be an http(s) URL,
+                   and it never goes into the onclick code. */
+                coverImg = window.NostrGuard ? (NostrGuard.safeHttpUrl(coverImg) || "") : "";
+                let coverHtml = coverImg ? `<div class="t-media-item w-100 ${blurClass}" onclick="if(this.classList.contains('t-spoiler')){this.classList.remove('t-spoiler'); event.stopPropagation();} else {openLightbox(this.querySelector('img').src);}"><img src="${escapeHtml(coverImg)}" alt="Cover Article"></div>` : "";
                 let articleTargetParam = dTagValue ? `d=${encodeURIComponent(dTagValue)}&author=${ev.pubkey}` : `id=${ev.id}`;
                 let finalSummaryHtml = `<div class="t-feed-content mt-2 ${blurClass}" onclick="this.classList.remove('t-spoiler'); this.style.cursor='text';">${escapeHtml(summary || ev.content.substring(0, 180) + '...')}</div>`;
 
@@ -192,14 +196,14 @@
                         <div class="t-feed-actions">
                             <a href="notes.html?${articleTargetParam}" class="t-feed-btn text-success" title="Read Article">[read]</a>
                             <button id="bm-btn-${ev.id}" class="t-feed-btn text-success bookmark-btn" title="Bookmark" data-id="${ev.id}" onclick="toggleBookmark('${ev.id}')">${bmText}</button>
-                            <button class="t-feed-btn text-success" title="Copy naddr link" onclick="copyNaddr('30023', '${ev.pubkey}', '${escapeHtml(dTagValue)}')">[c] naddr</button>
+                            <button class="t-feed-btn text-success" title="Copy naddr link" data-d="${escapeHtml(dTagValue)}" onclick="copyNaddr('30023', '${ev.pubkey}', this.dataset.d)">[c] naddr</button>
                             <button class="t-feed-btn text-success" title="Repost" onclick="repostEvent('${ev.id}')">[t] <span id="metric-reposts-${ev.id}">0</span></button>
                             <button class="t-feed-btn text-success" title="Like" onclick="likeEvent('${ev.id}')">[+] <span id="metric-likes-${ev.id}">0</span></button>
                             <button class="t-feed-btn text-success" title="Quote" onclick="openQuoteModal('${ev.id}')">[q]</button>
                             <button class="t-feed-btn text-success" title="View Raw Data" onclick="openRawModal('${ev.id}')">[raw]</button>
                             <button class="t-feed-btn text-success" data-report-target="${ev.id}" title="Report this event (NIP-56)" onclick="openReportModal('${ev.id}')">[report]</button>
                             <button class="t-feed-btn text-success" title="Copy Link" onclick="copyThreadLink('${ev.id}')">[link]</button>
-                            <a href="compose.html?d=${escapeHtml(dTagValue)}&author=${ev.pubkey}" class="t-feed-btn text-success edit-btn edit-btn-${ev.pubkey} ${editBtnVisibility}" title="Edit Article">[edit]</a>
+                            <a href="compose.html?d=${encodeURIComponent(dTagValue)}&author=${ev.pubkey}" class="t-feed-btn text-success edit-btn edit-btn-${ev.pubkey} ${editBtnVisibility}" title="Edit Article">[edit]</a>
                         </div>
                         <div class="text-right fs-small text-muted mt-2">> long_form / via ${escapeHtml(clientName)}</div>
                     </div>
@@ -354,17 +358,21 @@
                 `;
             }
 
-            let evTime = repostEv ? repostEv.created_at : ev.created_at;
-            let children = ctx.container.children;
-            let inserted = false;
-            for (let i = 0; i < children.length; i++) {
-                if (parseInt(children[i].dataset.time) < evTime) {
-                    ctx.container.insertBefore(card, children[i]);
-                    inserted = true;
-                    break;
+            if (ctx.preserveOrder) {
+                ctx.container.appendChild(card);
+            } else {
+                let evTime = repostEv ? repostEv.created_at : ev.created_at;
+                let children = ctx.container.children;
+                let inserted = false;
+                for (let i = 0; i < children.length; i++) {
+                    if (parseInt(children[i].dataset.time) < evTime) {
+                        ctx.container.insertBefore(card, children[i]);
+                        inserted = true;
+                        break;
+                    }
                 }
+                if (!inserted) ctx.container.appendChild(card);
             }
-            if (!inserted) ctx.container.appendChild(card);
             /* NIP-27: linkify nostr: mentions inside this card. */
             if (window.NostrNip27) window.NostrNip27.upgrade(card);
             

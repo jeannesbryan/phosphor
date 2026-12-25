@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Phosphor - Notifications</title>
     
     <meta name="description" content="Phosphor - Nostr Notifications">
@@ -34,23 +34,23 @@
         #lightboxModal img { max-width: 90%; max-height: 90%; border: 2px solid var(--t-green); }
     </style>
     <!-- YouTube links inside notes become video players. See the note in that file. -->
-    <script src="/assets/nostr-embed.js?v=20261017i"></script>
+    <script src="/assets/nostr-embed.js?v=20261225b"></script>
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
-    <script src="/assets/nostr-media-event.js?v=20261017i"></script>
+    <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261017i"></script>
+    <script src="/assets/nostr-note.js?v=20261225b"></script>
     <!-- Notification order: newest first, no matter which relay answers first.
          Without this the page used prepend(), so a like that arrived late sat at
          the bottom under a month-old card. See the note in that file. -->
     <script src="/assets/nostr-notif-order.js?v=20261116a"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person showed up as "Node_3B4A". See the note in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261116b"></script>
+    <script src="/assets/nostr-profile.js?v=20261225b"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261116a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261116a"></script>
+    <script src="/assets/nostr-auth.js?v=20261225b"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -60,17 +60,18 @@
     <script src="/assets/blossom-auth.js?v=20261017i"></script>
     <script src="/assets/form-utils.js?v=20261017i"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
+    <script src="/assets/nostr-guard.js?v=20261225b"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261116a"></script>
+    <script src="/assets/nostr-session.js?v=20261225b"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
     <script src="/assets/nostr-login.js?v=20261116a"></script>
     <!-- Reach notifications older than the newest 50. -->
-    <script src="/assets/nostr-paginate.js?v=20261116a"></script>
+    <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261116a"></script>
+    <script src="/assets/nostr-relay.js?v=20261225b"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -271,16 +272,15 @@
             if (!open.length) { setLoadOlderNote('[ no relay connected ]'); return; }
             paginating = true;
             setLoadOlderNote('[ asking relays for older notifications... ]');
-            let req = JSON.stringify(["REQ", "notifs-older-" + Math.random().toString(36).slice(2), filter]);
+            let sub = "notifs-older-" + Math.random().toString(36).slice(2);
+            let req = JSON.stringify(["REQ", sub, filter]);
             open.forEach(s => { try { s.send(req); } catch (e) {} });
-            /* A silent relay must not leave the button stuck forever. */
-            setTimeout(function () {
+            /* NIP-67: finish on EOSE + close one-shot sub, bounded by 4s fallback. */
+            window.NostrPaginate.awaitEose(open, sub, { timeoutMs: 4000 }, function (summary) {
                 paginating = false;
-                let after = heldNotifs().length;
-                setLoadOlderNote(after > held.length
-                    ? '[ ' + (after - held.length) + ' older notifications loaded ]'
-                    : '[ no relay had anything older ]');
-            }, 4000);
+                let gained = Math.max(0, heldNotifs().length - held.length);
+                setLoadOlderNote(window.NostrPaginate.formatNote(gained, 'notification', 'notifications', summary, '[ no relay had anything older ]'));
+            });
         }
 
         document.addEventListener('DOMContentLoaded', function () {
@@ -302,8 +302,8 @@
             try {
                 await initDB(); let res = await fetch('config.json'); let config = await res.json();
                 let savedRelays = localStorage.getItem('phosphor_user_relays'); let savedBlossom = localStorage.getItem('phosphor_user_blossom');
-                RELAYS = savedRelays ? JSON.parse(savedRelays) : (config.relays || []);
-                if (window.NostrNote) window.NostrNote.setRelays(RELAYS); BLOSSOM_SERVERS = savedBlossom ? JSON.parse(savedBlossom) : (config.blossom_servers || []);
+                RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay');
+                if (window.NostrNote) window.NostrNote.setRelays(RELAYS); BLOSSOM_SERVERS = NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom');
                 /* Optional override: an empty array turns profile indexes off. */
                 if (Array.isArray(config.profile_relays)) PROFILE_RELAYS = config.profile_relays.slice();
                 await checkLocalSessions(); updateAuthState();
@@ -417,7 +417,8 @@
 
         sendQuoteBtn.addEventListener('click', async function() {
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent || !currentUserPubkey || !window.nostr) return;
-            let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [["e", quoteTargetEvent.id, "", "quote"], ["p", quoteTargetEvent.pubkey, ""], ["client", "Phosphor"]], content: `${quoteText}\n\nnostr:${quoteTargetEvent.id}`, pubkey: currentUserPubkey };
+            let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
+            let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
             rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); alert(`> SUCCESS: Reply/Quote broadcasted!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (err) { alert('> ERROR: Failed to broadcast.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
@@ -453,10 +454,9 @@
                     try {
                         let data = JSON.parse(event.data);
                         if (data[0] === "EVENT" && data[2]) {
-                            let ev = data[2];
+                            let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
                             if (isExpiredEvent(ev)) return;
-                            if (ev.kind === 10002 && ev.pubkey === currentUserPubkey) { let userRelays = []; ev.tags.forEach(t => { if (t[0] === 'r') userRelays.push(t[1]); }); if (userRelays.length > 0) localStorage.setItem('phosphor_user_relays', JSON.stringify(userRelays)); }
-                            if (ev.kind === 10063 && ev.pubkey === currentUserPubkey) { let userBlossom = []; ev.tags.forEach(t => { if (t[0] === 'server' || t[0] === 'url' || t[0] === 'r') userBlossom.push(t[1]); }); if (userBlossom.length > 0) localStorage.setItem('phosphor_user_blossom', JSON.stringify(userBlossom)); }
+                            if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
                             if (!profileCache[ev.pubkey]) { requestProfileInfo(ev.pubkey); }
                             if (ev.kind === 0) {
                                 /* One definition of how a profile is parsed and
@@ -486,7 +486,7 @@
                    wrapper answers it and records the outcome, so "the relay asked"
                    and "we answered" are both visible instead of guessed. */
                 if (window.NostrAuth) window.NostrAuth.wrapSocket(socket, url, {
-                    sign: (window.nostr && window.nostr.signEvent) ? (tpl) => window.nostr.signEvent(tpl) : null,
+                    sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
                     onResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); }
                 });
                 activeSockets.push(socket);

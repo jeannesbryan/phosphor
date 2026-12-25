@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Phosphor - Compose Article</title>
     <meta name="description" content="Phosphor Compose - Write and broadcast long-form articles to the Nostr network.">
     <!-- Link preview: without this a shared Phosphor link shows no image. -->
@@ -26,15 +26,17 @@
     <link rel="manifest" href="/assets/site.webmanifest">
     <style>.hidden { display: none !important; } #articleContent { min-height: 400px; resize: vertical; line-height: 1.5; font-size: 1.05em; }</style>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
+    <script src="/assets/nostr-guard.js?v=20261225b"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261116a"></script>
+    <script src="/assets/nostr-session.js?v=20261225b"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
     <script src="/assets/nostr-login.js?v=20261116a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261116a"></script>
+    <script src="/assets/nostr-relay.js?v=20261225b"></script>
+    <script src="/assets/nostr-outbox.js?v=20261225c"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -151,7 +153,7 @@
         const titleInput = document.getElementById('articleTitle'); const slugInput = document.getElementById('articleSlug'); const coverInput = document.getElementById('articleCover'); const tagsInput = document.getElementById('articleTags'); const summaryInput = document.getElementById('articleSummary'); const contentTextarea = document.getElementById('articleContent'); const publishBtn = document.getElementById('publishBtn');
         const urlParams = new URLSearchParams(window.location.search); const editIdentifier = urlParams.get('d'); const editAuthor = urlParams.get('author');
 
-        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); let savedBlossom = localStorage.getItem('phosphor_user_blossom'); RELAYS = savedRelays ? JSON.parse(savedRelays) : (config.relays || []); BLOSSOM_SERVERS = savedBlossom ? JSON.parse(savedBlossom) : (config.blossom_servers || []); await checkLocalSessions(); updateAuthState(); connectMultiRelays(); if (editIdentifier && editAuthor) { loadArticleForEditing(editIdentifier, editAuthor); } } catch (e) { alert("> ERROR: Missing config.json"); } }
+        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); let savedBlossom = localStorage.getItem('phosphor_user_blossom'); RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); BLOSSOM_SERVERS = NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom'); await checkLocalSessions(); updateAuthState(); connectMultiRelays(); if (editIdentifier && editAuthor) { loadArticleForEditing(editIdentifier, editAuthor); } } catch (e) { alert("> ERROR: Missing config.json"); } }
         function setupLocalNostrMock(pubkeyHex, secretKeyBytes, nostrTools) {
             /* Rule lives in assets/nostr-session.js. */
             return window.NostrSession.installLocalSigner(pubkeyHex, secretKeyBytes, nostrTools);
@@ -216,7 +218,10 @@
         }
         
         function escapeHtml(str) { return window.NostrUtil.escapeHtml(str); }
-        function connectMultiRelays() { relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0; RELAYS.forEach(url => { relayStatusMap[url] = false; let socket = new WebSocket(url); socket.onopen = function() { relayPool.markOnline(url); if (currentUserPubkey) { socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }])); } }; socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); }; socket.onmessage = function(event) { try { let data = JSON.parse(event.data); if (data[0] === "EVENT" && data[2]) { let ev = data[2]; if (ev.kind === 10002 && ev.pubkey === currentUserPubkey) { let userRelays = []; ev.tags.forEach(t => { if (t[0] === 'r') userRelays.push(t[1]); }); if (userRelays.length > 0) localStorage.setItem('phosphor_user_relays', JSON.stringify(userRelays)); } if (ev.kind === 10063 && ev.pubkey === currentUserPubkey) { let userBlossom = []; ev.tags.forEach(t => { if (t[0] === 'server' || t[0] === 'url' || t[0] === 'r') userBlossom.push(t[1]); }); if (userBlossom.length > 0) localStorage.setItem('phosphor_user_blossom', JSON.stringify(userBlossom)); } if (ev.kind === 30023) { let dTag = ev.tags.find(t => t[0] === 'd'); if (dTag && dTag[1] === editIdentifier && ev.pubkey === editAuthor) { populateForm(ev); } } } } catch (e) {} }; activeSockets.push(socket); }); }
+        let outboxRouter = window.NostrOutbox ? NostrOutbox.createOutbox({ getSockets: () => activeSockets }) : null;
+        function openRelayModal() { if (window.NostrOutbox && NostrOutbox.renderRelayModal) { NostrOutbox.renderRelayModal(document.getElementById('relayListContainer'), { relays: RELAYS, extraRelays: outboxRouter ? outboxRouter.extraUrls() : [], statusMap: relayStatusMap, userPubkey: currentUserPubkey, canEdit: !!(currentUserPubkey && window.nostr && window.nostr.signEvent), outbox: outboxRouter, sockets: activeSockets, storage: localStorage, sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null }); document.getElementById('relayModal').style.display = 'flex'; return; } let htmlContent = ""; RELAYS.forEach(url => { let isOnline = relayStatusMap[url] === true; let statusBadge = isOnline ? '<span class="text-success">[ONLINE]</span>' : '<span class="text-danger">[OFFLINE]</span>'; htmlContent += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><span>${escapeHtml(url)}</span> ${statusBadge}</div>`; }); document.getElementById('relayListContainer').innerHTML = htmlContent; document.getElementById('relayModal').style.display = 'flex'; }
+        function closeRelayModal() { document.getElementById('relayModal').style.display = 'none'; }
+        function connectMultiRelays() { relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0; RELAYS.forEach(url => { relayStatusMap[url] = false; let socket = new WebSocket(url); socket.onopen = function() { relayPool.markOnline(url); if (currentUserPubkey) { socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }])); } }; socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); }; socket.onmessage = function(event) { try { let data = JSON.parse(event.data); if (data[0] === "EVENT" && data[2]) { let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return; if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) { NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage); if (ev.kind === 10002 && outboxRouter) outboxRouter.absorb(ev, { allowLocal: true }); } if (ev.kind === 30023) { let dTag = ev.tags.find(t => t[0] === 'd'); if (dTag && dTag[1] === editIdentifier && ev.pubkey === editAuthor) { populateForm(ev); } } } } catch (e) {} }; activeSockets.push(socket); }); }
 
         titleInput.addEventListener('input', function(e) { if (editIdentifier) return; let rawText = e.target.value.toLowerCase(); slugInput.value = rawText.replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''); });
         function insertMarkdown(prefix, suffix) { const start = contentTextarea.selectionStart; const end = contentTextarea.selectionEnd; const selectedText = contentTextarea.value.substring(start, end); const replacement = prefix + selectedText + suffix; contentTextarea.value = contentTextarea.value.substring(0, start) + replacement + contentTextarea.value.substring(end); contentTextarea.focus(); if (selectedText.length === 0) { contentTextarea.selectionStart = contentTextarea.selectionEnd = start + prefix.length; } else { contentTextarea.selectionStart = start; contentTextarea.selectionEnd = start + replacement.length; } }
@@ -231,10 +236,27 @@
             if (summary) tags.push(["summary", summary]); if (cover) tags.push(["image", cover]);
             if (tagsRaw) { let parsedTags = tagsRaw.split(',').map(t => t.trim().toLowerCase()).filter(t => t !== ""); parsedTags.forEach(t => tags.push(["t", t])); }
             let rawEvent = { kind: 30023, created_at: Math.floor(Date.now() / 1000), tags: tags, content: content, pubkey: currentUserPubkey };
-            try { publishBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (sentCount > 0) { alert(`> SUCCESS: Broadcasted Long-Form Article to ${sentCount} relays!`); /* The article is published, so the local draft must go: otherwise the next visit
-                   would offer to restore text that already exists as a real post. */
-                   if (window.NostrDraft) window.NostrDraft.clearLocal(localStorage, currentUserPubkey);
-                   window.location.href = `profile.html?pubkey=${currentUserPubkey}`; } else { alert('> ERROR: No relays connected to broadcast.'); publishBtn.textContent = editIdentifier ? '> UPDATE_ARTICLE' : '> BROADCAST_ARTICLE'; } } catch (err) { alert('> ERROR: Failed to sign/broadcast event.'); publishBtn.textContent = editIdentifier ? '> UPDATE_ARTICLE' : '> BROADCAST_ARTICLE'; }
+            const idleLabel = editIdentifier ? '> UPDATE_ARTICLE' : '> BROADCAST_ARTICLE';
+            try {
+                publishBtn.textContent = '> SIGNING...'; publishBtn.disabled = true;
+                let signedEvent = await window.nostr.signEvent(rawEvent);
+                publishBtn.textContent = '> WAITING_FOR_RELAYS...';
+                let r = await window.NostrRelay.publish(activeSockets, signedEvent);
+                if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS });
+                if (r.accepted.length > 0) {
+                    alert(`> SUCCESS: Long-Form Article stored by ${r.accepted.length} of ${r.sent} relays.`);
+                    /* Only now is the article really published, so only now may the local
+                       draft go. Clearing it on a refused write lost the text. */
+                    if (window.NostrDraft) window.NostrDraft.clearLocal(localStorage, currentUserPubkey);
+                    window.location.href = `profile.html?pubkey=${currentUserPubkey}`;
+                } else {
+                    let why = r.sent === 0 ? 'No relays connected to broadcast.'
+                        : r.rejected.length ? 'Relays refused the article: ' + r.rejected.map(x => x.reason || 'no reason').join('; ')
+                        : 'No relay confirmed the article.';
+                    alert('> ERROR: ' + why + '\nYour draft is kept.');
+                    publishBtn.textContent = idleLabel; publishBtn.disabled = false;
+                }
+            } catch (err) { alert('> ERROR: Failed to sign/broadcast event.'); publishBtn.textContent = idleLabel; publishBtn.disabled = false; }
         });
 
         window.addEventListener('DOMContentLoaded', loadConfig);

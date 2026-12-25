@@ -244,6 +244,74 @@ ok('the feed filter is remembered for `until`',
         !/data\[1\] === "posts-/.test(prof) && !/data\[1\] === subId/.test(prof));
 }
 
+// ----------------------------------------- NIP-67 EOSE completeness hints
+{
+    eq('non-EOSE frame returns null', pg.parseEose(['EVENT', 's', {}]), null);
+    const plain = pg.parseEose(['EOSE', 'sub1']);
+    eq('legacy 2-element EOSE parses cleanly', plain, { subId: 'sub1', finish: false, more: false, auth: false, hinted: false });
+
+    const fin = pg.parseEose(['EOSE', 'sub2', ['finish']]);
+    ok('["finish"] sets finish=true', fin.finish && !fin.more && !fin.auth && fin.hinted);
+
+    const authFin = pg.parseEose(['EOSE', 'sub4', ['auth', 'finish', 'unknown-future']]);
+    ok('["auth", "finish"] sets both and ignores unknown hint strings per NIP-67',
+        authFin.auth && authFin.finish && !authFin.more);
+
+    // NIP-67 Motivation #2: exact cap match with ["finish"] marks exhausted immediately
+    const batch = Array.from({ length: 40 }, (_, i) => ev('n' + i, 1000 - i));
+    const exactFinish = pg.pageState([ev('top', 2000)], batch, 40, ['finish']);
+    ok('full page WITH NIP-67 ["finish"] is marked complete & exhausted (no wasted extra REQ)',
+        exactFinish.complete && exactFinish.exhausted && !exactFinish.hasMore);
+
+    // NIP-67 Motivation #1: relay capped at 10 when client asked for 40, sends ["more"]
+    const shortBatch = Array.from({ length: 10 }, (_, i) => ev('m' + i, 900 - i));
+    const cappedMore = pg.pageState([ev('top', 2000)], shortBatch, 40, ['more']);
+    ok('short page WITH NIP-67 ["more"] still signals hasMore=true',
+        cappedMore.hasMore && !cappedMore.complete && !cappedMore.exhausted);
+
+    // awaitEose across multiple relays: closes subs on EOSE and aggregates NIP-67 hints
+    function makeFakeSock() {
+        const listeners = { message: [], close: [] };
+        const sent = [];
+        return {
+            sent,
+            send(s) { sent.push(JSON.parse(s)); },
+            addEventListener(t, fn) { (listeners[t] || (listeners[t] = [])).push(fn); },
+            removeEventListener(t, fn) { if (listeners[t]) listeners[t] = listeners[t].filter(f => f !== fn); },
+            emit(frame) { (listeners.message || []).slice().forEach(fn => fn({ data: JSON.stringify(frame) })); }
+        };
+    }
+    const s1 = makeFakeSock(), s2 = makeFakeSock();
+    let gotSummary = null;
+    pg.awaitEose([s1, s2], 'older-1', { timeoutMs: 2000 }, (sum) => { gotSummary = sum; });
+    s1.emit(['EOSE', 'other-sub', ['finish']]);
+    eq('unrelated sub EOSE is ignored', gotSummary, null);
+    s1.emit(['EOSE', 'older-1', ['finish']]);
+    eq('waits until second relay answers too', gotSummary, null);
+    s2.emit(['EOSE', 'older-1', ['finish']]);
+    ok('resolves immediately once all relays answer', gotSummary !== null && !gotSummary.timedOut);
+    ok('allFinish is true when every relay sent ["finish"]', gotSummary.allFinish && !gotSummary.anyMore && !gotSummary.anyAuth);
+    ok('each socket received ["CLOSE", subId] on EOSE',
+        s1.sent.some(f => f[0] === 'CLOSE' && f[1] === 'older-1') &&
+        s2.sent.some(f => f[0] === 'CLOSE' && f[1] === 'older-1'));
+
+    eq('formatNote reports NIP-67 end of stored history on 0 gained + allFinish',
+        pg.formatNote(0, 'note', 'notes', { allFinish: true, anyAuth: false }),
+        '[ end of stored history (NIP-67) ]');
+    eq('formatNote reports NIP-42 AUTH requirement when hinted',
+        pg.formatNote(0, 'note', 'notes', { allFinish: false, anyAuth: true }),
+        '[ relay requires NIP-42 AUTH for older notes ]');
+    eq('formatNote appends end-of-history when final batch carries ["finish"]',
+        pg.formatNote(5, 'post', 'posts', { allFinish: true, anyAuth: false }),
+        '[ 5 older posts loaded · end of stored history ]');
+
+    for (const p of ['index.html', 'relay.html', 'notifications.html', 'profile.html']) {
+        const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', p), 'utf8');
+        ok(p + ': wires NostrPaginate.awaitEose for NIP-67 EOSE tracking',
+            /NostrPaginate\.awaitEose\(open,\s*sub/.test(html));
+    }
+}
+
 console.log(out.join('\n'));
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
