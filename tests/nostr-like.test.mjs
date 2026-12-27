@@ -228,10 +228,15 @@ for (const p of PAGES) {
     ok(`${p}: no longer keeps its own kind 7 rule`, !html.includes('kind: 7'));
 }
 
-// ===================== 7. replies are hidden (index + profile) =====================
-for (const p of ['index.html', 'profile.html']) {
-    const html = readFileSync(join(root, p), 'utf8');
-    ok(`${p}: uses NostrNote.isReply to filter replies`, html.includes('NostrNote.isReply'));
+// ===================== 7. replies =====================
+{
+    const index = readFileSync(join(root, 'index.html'), 'utf8');
+    ok('index.html: uses NostrNote.isReply to filter replies', index.includes('NostrNote.isReply'));
+    const profile = readFileSync(join(root, 'profile.html'), 'utf8');
+    ok('profile.html: mounts the parent note on a reply card',
+        /NostrNote\.isReply\(targetEv\)[\s\S]{0,80}mountReplyParent\(card, targetEv/.test(profile));
+    ok('profile.html: kind 1 replies are no longer dropped from the feed',
+        profile.indexOf('isProfileReply') === -1);
 }
 
 console.log(results.join('\n'));

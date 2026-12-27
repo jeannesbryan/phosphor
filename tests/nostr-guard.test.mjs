@@ -65,6 +65,23 @@ console.log('--- repostTarget ---');
     eq('a kind 1 is not a repost', guard.repostTarget(ev({ kind: 1, content: JSON.stringify(inner) })), null);
 }
 
+// ------------------------------------------------------------- repostRef
+console.log('--- repostRef ---');
+{
+    const TARGET = '65fe349c32d8f74f124ec68414567e73842989dd81d3aa557f9bf81b7e22b406';
+    const AUTHOR = '086083335e0d126412986916e3b5f18e28fbdb864e32ba0aa850c8874009259d';
+    const empty = ev({
+        kind: 6, content: '',
+        tags: [['e', TARGET, 'wss://relay.momostr.pink/', AUTHOR], ['p', AUTHOR]]
+    });
+    eq('an empty kind 6 still names the original id', guard.repostRef(empty).id, TARGET);
+    eq('the relay hint is kept', guard.repostRef(empty).relay, 'wss://relay.momostr.pink/');
+    eq('the original author comes from the p tag', guard.repostRef(empty).author, AUTHOR);
+    eq('a repost without an e tag has no ref', guard.repostRef(ev({ kind: 6, content: '', tags: [['p', AUTHOR]] })), null);
+    eq('a kind 1 is not a repost ref', guard.repostRef(ev({ kind: 1 })), null);
+    eq('an e tag that is not hex is refused', guard.repostRef(ev({ kind: 6, tags: [['e', 'not-an-id']] })), null);
+}
+
 // ------------------------------------------------------------ NIP-09
 console.log('--- deletableIds ---');
 {
@@ -250,12 +267,16 @@ for (const a of ASSETS) {
 }
 
 /* The repost paths verify the inner event before it is drawn. */
-ok('index.html verifies a repost before rendering it',
-    /NostrGuard\.repostTarget\(ev\)[\s\S]{0,200}NostrGuard\.verify\(innerEv\)\.then[\s\S]{0,400}renderPost\(innerEv, ev\)/.test(pages['index.html']));
-ok('profile.html verifies a repost before it joins the feed',
-    /NostrGuard\.repostTarget\(ev\)[\s\S]{0,120}NostrGuard\.verify\(innerEv\)\.then[\s\S]{0,200}acceptPost\(\)/.test(pages['profile.html']));
-ok('relay.html verifies a repost before rendering it',
-    /NostrGuard\.repostTarget\(ev\)[\s\S]{0,120}NostrGuard\.verify\(innerEv\)\.then\(ok => \{ if \(ok\) renderEvent\(ev\); \}\)/.test(pages['relay.html']));
+ok('index.html resolves a repost before rendering it',
+    /NostrNote\.resolveRepost\(ev\)[\s\S]{0,600}renderPost\(innerEv, ev\)/.test(pages['index.html']));
+ok('profile.html resolves a repost before it joins the feed',
+    /NostrNote\.resolveRepost\(ev\)[\s\S]{0,300}acceptPost\(\)/.test(pages['profile.html']));
+ok('relay.html resolves a repost before rendering it',
+    /NostrNote\.resolveRepost\(ev\)[\s\S]{0,300}renderEvent\(ev\)/.test(pages['relay.html']));
+ok('resolveRepost verifies an embedded inner event',
+    /function resolveRepost\(ev\)[\s\S]{0,700}guard\.verify\(embedded\)/.test(read('assets/nostr-note.js')));
+ok('resolveRepost fetches a missing original by id',
+    /function resolveRepost\(ev\)[\s\S]{0,900}fetchEventById\(ref\.id/.test(read('assets/nostr-note.js')));
 ok('relay.html takes a profile from the explored relay only when signed',
     /NostrGuard\.verify\(ev\)\.then\(ok => \{ if \(ok\) profileResolver\.absorb\(ev\); \}\)/.test(pages['relay.html']));
 
@@ -296,7 +317,7 @@ for (const p of PAGES) {
     ok('profile.html: repost cards find the reposted note', /function findUserEvent\(id\)/.test(prof) && prof.indexOf('userEventsList.find(e => e.id === eventId)') === -1);
     for (const p of ['profile.html', 'relay.html']) {
         const src = pages[p];
-        ok(p + ': a repost card initialises metrics for the reposted note', /NostrGuard\.repostTarget\(ev\) : null;[^\n]*initMetrics\(targetEv\.id\)|NostrGuard\.repostTarget\(ev\) : null; if \(!targetEv\) return;\s*\n[^\n]*\n\s*initMetrics\(targetEv\.id\)/.test(src));
+        ok(p + ': a repost card initialises metrics for the reposted note', /NostrNote\.innerOfRepost\(ev\) : null;[^\n]*initMetrics\(targetEv\.id\)|NostrNote\.innerOfRepost\(ev\) : null; if \(!targetEv\) return;\s*\n[^\n]*\n\s*initMetrics\(targetEv\.id\)/.test(src));
         ok(p + ': imeta is read from the reposted note', src.indexOf('NostrImeta.parse(ev.tags)') === -1);
         ok(p + ': no raw JSON.parse of a repost is left in the renderer', src.indexOf('targetEv = JSON.parse(ev.content)') === -1);
     }

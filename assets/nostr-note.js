@@ -56,7 +56,7 @@
        - With no markers at all (old style): a single "e" tag is the parent;
          with several, the LAST one is what was replied to.
        Returns null when there is no hint at all. */
-    function replyParent(ev) {
+    function replyParentTag(ev) {
         if (!ev || !Array.isArray(ev.tags)) return null;
         var eTags = ev.tags.filter(function (t) {
             return Array.isArray(t) && t[0] === 'e' && typeof t[1] === 'string' && t[1];
@@ -65,12 +65,31 @@
         var marked = eTags.filter(function (t) { return t[3]; });
         if (marked.length) {
             var replies = marked.filter(function (t) { return t[3] === 'reply'; });
-            if (replies.length) return replies[replies.length - 1][1];
+            if (replies.length) return replies[replies.length - 1];
             var root = marked.filter(function (t) { return t[3] === 'root'; });
-            if (root.length) return root[root.length - 1][1];
+            if (root.length) return root[root.length - 1];
             return null;                       // "mention" only: not a reply
         }
-        return eTags[eTags.length - 1][1];
+        return eTags[eTags.length - 1];
+    }
+
+    function replyParent(ev) {
+        var tag = replyParentTag(ev);
+        return tag ? tag[1] : null;
+    }
+
+    /* Parent id plus the relay hint and author that NIP-10 writes on the same
+       `e` tag. Measured 2026-12-13: one real parent lived only on the hint
+       relay, not on Phosphor's own relays. */
+    function replyRef(ev) {
+        if (!isReply(ev)) return null;
+        var tag = replyParentTag(ev);
+        if (!tag || !HEX64.test(tag[1])) return null;
+        return {
+            id: tag[1],
+            relay: (typeof tag[2] === 'string' && tag[2]) ? tag[2] : null,
+            author: (typeof tag[4] === 'string' && HEX64.test(tag[4])) ? tag[4] : null
+        };
     }
 
     var HEX64 = /^[0-9a-f]{64}$/;
@@ -788,6 +807,68 @@
         return shown;
     }
 
+    function replyHolderIn(card) {
+        if (!card || typeof document === 'undefined') return null;
+        var existing = card.querySelector('.t-reply-holder');
+        if (existing) return existing;
+        var holder = document.createElement('div');
+        holder.className = 't-reply-holder';
+        var content = card.querySelector('.t-feed-content');
+        if (content && content.parentNode) content.parentNode.insertBefore(holder, content);
+        else {
+            var header = card.querySelector('.t-feed-header');
+            if (header && header.parentNode) header.parentNode.insertBefore(holder, header.nextSibling);
+            else card.appendChild(holder);
+        }
+        return holder;
+    }
+
+    function replyCardHtml(ev) {
+        if (!ev) return '';
+        return '<div class="t-reply-label">> REPLYING TO</div>' + quoteCardHtml(ev);
+    }
+
+    function missingReplyHtml(id) {
+        var safe = HEX64.test(String(id || '')) ? String(id) : '';
+        var link = safe
+            ? ' <a href="thread.html?id=' + safe + '">Open thread</a>'
+            : '';
+        return '<div class="t-reply-label">> REPLYING TO</div>'
+            + '<div class="t-quote-card">Parent note'
+            + (safe ? ' ' + safe.slice(0, 16) + '\u2026' : '')
+            + ' is not on the connected relays.' + link + '</div>';
+    }
+
+    /* Profile cards show the note being replied to. The timeline still hides
+       replies, so this is only mounted where a reply is actually drawn. */
+    function mountReplyParent(card, ev, opts) {
+        if (!card || !isReply(ev)) return;
+        opts = opts || {};
+        var holder = replyHolderIn(card);
+        if (!holder) return;
+        var ref = replyRef(ev);
+        if (!ref) {
+            holder.innerHTML = missingReplyHtml('');
+            return;
+        }
+        var load = typeof opts.load === 'function' ? opts.load : fetchEventById;
+        var get = typeof opts.get === 'function' ? opts.get : function () { return null; };
+        var onEvent = typeof opts.onEvent === 'function' ? opts.onEvent : function () {};
+        var show = function (parent) {
+            holder.innerHTML = replyCardHtml(parent);
+            try { onEvent(parent); } catch (e) {}
+            applyPageProfile(parent.pubkey);
+        };
+        var cached = get(ref.id);
+        if (cached) { show(cached); return; }
+        holder.innerHTML = '<div class="t-reply-label">> REPLYING TO</div>'
+            + '<div class="t-quote-card">[ loading parent note... ]</div>';
+        load(ref.id, ref.relay).then(function (fetched) {
+            if (fetched) show(fetched);
+            else holder.innerHTML = missingReplyHtml(ref.id);
+        });
+    }
+
     function appendQuoteCard(holder, ev, onEvent) {
         if (!holder || !ev || typeof document === 'undefined') return null;
         var host = document.createElement('div');
@@ -910,6 +991,51 @@
                timeout expires. */
             if (!sockets.length) { global.clearTimeout(timer); finish(null); }
         });
+    }
+
+    /* Kind 6/16 wrappers whose content is empty still name the original in the
+       `e` tag. The fetched note is cached by the REPOST id, because the card
+       renderer only holds the wrapper. */
+    var repostInners = {};
+    var repostPending = {};
+
+    function innerOfRepost(ev) {
+        if (!ev) return null;
+        return repostInners[ev.id] || null;
+    }
+
+    function resolveRepost(ev) {
+        if (!ev || (ev.kind !== 6 && ev.kind !== 16)) return Promise.resolve(null);
+        if (repostInners[ev.id]) return Promise.resolve(repostInners[ev.id]);
+        if (repostPending[ev.id]) return repostPending[ev.id];
+
+        var guard = global.NostrGuard;
+        var embedded = guard ? guard.repostTarget(ev) : null;
+        var work;
+        if (embedded) {
+            work = (guard ? guard.verify(embedded) : Promise.resolve(true)).then(function (ok) {
+                if (!ok) return null;
+                repostInners[ev.id] = embedded;
+                return embedded;
+            });
+        } else {
+            var ref = guard && typeof guard.repostRef === 'function' ? guard.repostRef(ev) : null;
+            if (!ref) work = Promise.resolve(null);
+            else work = fetchEventById(ref.id, 8000, ref.relay ? [ref.relay] : null).then(function (found) {
+                if (!found) return null;
+                if (ref.author && found.pubkey !== ref.author) return null;
+                repostInners[ev.id] = found;
+                return found;
+            });
+        }
+        repostPending[ev.id] = work.then(function (value) {
+            delete repostPending[ev.id];
+            return value;
+        }, function () {
+            delete repostPending[ev.id];
+            return null;
+        });
+        return repostPending[ev.id];
     }
 
     // ----------------------------------------------------------------- utils
@@ -1085,7 +1211,9 @@
         '.t-custom-emoji{height:1.2em;width:auto;vertical-align:-0.2em;margin:0 1px;}',
         '.t-hashtag{color:var(--t-green);text-decoration:none;}',
         '.t-hashtag:hover{text-decoration:underline;}',
-        '.t-hashtag-row{margin-top:8px;font-size:0.85em;opacity:0.85;}'
+        '.t-hashtag-row{margin-top:8px;font-size:0.85em;opacity:0.85;}',
+        '.t-reply-label{font-size:0.78em;opacity:0.7;margin:8px 0 0;letter-spacing:0.04em;}',
+        '.t-reply-holder .t-quote-card{margin-top:6px;}'
     ];
 
     function install() {
@@ -1108,6 +1236,9 @@
         isEmptyNote: isEmptyNote,
         shouldHideNote: shouldHideNote,
         replyParent: replyParent,
+        replyRef: replyRef,
+        replyCardHtml: replyCardHtml,
+        mountReplyParent: mountReplyParent,
         isDirectReply: isDirectReply,
         threadRootTag: threadRootTag,
         buildReply: buildReply,
@@ -1137,7 +1268,9 @@
         decorateCard: decorateCard,
         firstImageUrl: firstImageUrl,
         setRelays: setRelays,
-        fetchEventById: fetchEventById
+        fetchEventById: fetchEventById,
+        innerOfRepost: innerOfRepost,
+        resolveRepost: resolveRepost
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

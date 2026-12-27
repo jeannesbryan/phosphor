@@ -82,14 +82,19 @@
             + 'color:#fff;font-size:11px;font-weight:700;letter-spacing:.04em;padding:2px 6px;'
             + 'text-transform:uppercase;}',
         '.yt-embed[data-yt-active] .yt-play,.yt-embed[data-yt-active] .yt-brand{display:none;}',
-        '.yt-frame{position:absolute;inset:0;width:100%;height:100%;border:0;}'
+        '.yt-frame{position:absolute;inset:0;width:100%;height:100%;border:0;}',
+        '.t-audio-item{display:block;width:100%;margin:8px 0;}'
     ].join('');
 
     var STYLE_ID = 'nostr-embed-style';
 
     var MEDIA_URL_RE = /(https?:\/\/[^\s<]+)/gi;
-    var MEDIA_FILE_RE = /^(https?:\/\/[^\s]+?\.(png|jpg|jpeg|gif|webp|mp4|webm|ogg)(\?[^\s]*)?)/i;
+    var MEDIA_FILE_RE = /^(https?:\/\/[^\s]+?\.(png|jpg|jpeg|gif|webp|mp4|webm|ogg|mp3|m4a|aac|opus|oga|flac|wav)(\?[^\s]*)?)/i;
     var VIDEO_EXT = ['mp4', 'webm', 'ogg'];
+    /* `.ogg` stays video, matching the previous player. Audio in an Ogg
+       container is written `.oga` or `.opus`. Measured 2026-12-06: a reposted
+       note carried a `.opus` file that used to remain a bare link. */
+    var AUDIO_EXT = ['mp3', 'm4a', 'aac', 'opus', 'oga', 'flac', 'wav'];
     var VIDEO_FALLBACK = 'Video format not supported.';
 
     /* A URL is only turned into a media block when it is safe to paste into
@@ -160,6 +165,10 @@
                 var posterUrl = meta ? (safeHttpUrl(meta.thumb) || safeHttpUrl(meta.image)) : null;
                 var posterAttr = posterUrl ? ' poster="' + posterUrl + '"' : '';
                 blocks.push({ full: false, html: '<video controls class="t-video-item"' + posterAttr + '><source src="' + src + '" type="' + declared + '">' + videoFallback + '</video>' });
+            } else if (AUDIO_EXT.indexOf(ext) !== -1) {
+                /* No type= attribute: a wrong MIME makes the browser skip the
+                   source. The server Content-Type is left to decide. */
+                blocks.push({ full: true, html: '<audio controls class="t-audio-item" preload="metadata" src="' + attrUrl(src) + '"></audio>' });
             } else {
                 blocks.push({ full: false, html: '<div class="t-media-item" onclick="' + imgGuard + LIGHTBOX_CALL + '"><img src="' + attrUrl(src) + '"' + imageMetaAttrs(meta, src, imgAlt) + '></div>' });
             }

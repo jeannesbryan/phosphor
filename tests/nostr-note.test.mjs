@@ -284,6 +284,33 @@ ok('without an e tag it is not L1', note.isDirectReply({ kind: 1, tags: [['p', O
 ok('an empty rootId is not L1', note.isDirectReply(L1mark, '') === false);
 ok('a null note is safe', note.replyParent(null) === null);
 
+// REAL reply from 2026-12-13: parent f84b05a8… lived only on the hint relay.
+const BALASAN = {
+    id: '61c1a71801c027b625d43b9123c40aff7cdcc1b97e798b0c888e0c9c4ae2c72f',
+    pubkey: '16bce6ed5b498e1f794a6d2f1b494e08f6f188a41733d4915eec6c2520b39ac7',
+    kind: 1,
+    created_at: 1797136459,
+    tags: [
+        ['e', 'f84b05a88509cb844620a1f9227a40eb431b7bc3fd68c15ee3dc48079456d8da', 'wss://relay.primal.net/', 'root', '3b4a00cdf880e2b47fa73316bcb1ec34e1951303f4e428412a8bddf3e0487acc'],
+        ['p', '3b4a00cdf880e2b47fa73316bcb1ec34e1951303f4e428412a8bddf3e0487acc', 'wss://relay.damus.io/'],
+        ['client', 'Amethyst']
+    ],
+    content: 'Life must go on 🚀'
+};
+eq('the 13 Dec reply names its parent', note.replyRef(BALASAN).id, 'f84b05a88509cb844620a1f9227a40eb431b7bc3fd68c15ee3dc48079456d8da');
+eq('the parent relay hint is kept', note.replyRef(BALASAN).relay, 'wss://relay.primal.net/');
+eq('the parent author comes from e[4]', note.replyRef(BALASAN).author, '3b4a00cdf880e2b47fa73316bcb1ec34e1951303f4e428412a8bddf3e0487acc');
+eq('a reply to a reply uses the reply marker, not the root',
+    note.replyRef({ kind: 1, tags: [
+        ['e', 'f84b05a88509cb844620a1f9227a40eb431b7bc3fd68c15ee3dc48079456d8da', '', 'root', '3b4a00cdf880e2b47fa73316bcb1ec34e1951303f4e428412a8bddf3e0487acc'],
+        ['e', BALASAN.id, '', 'reply', BALASAN.pubkey]
+    ] }).id, BALASAN.id);
+ok('an ordinary note has no reply ref', note.replyRef({ kind: 1, tags: [], content: 'hi' }) === null);
+ok('the reply card labels the parent',
+    note.replyCardHtml({ id: 'a'.repeat(64), pubkey: 'b'.repeat(64), content: 'Manusia, pasti punya masa lalu', tags: [] }).indexOf('> REPLYING TO') !== -1);
+ok('the reply card still links to the parent thread',
+    note.replyCardHtml({ id: 'a'.repeat(64), pubkey: 'b'.repeat(64), content: 'hi', tags: [] }).indexOf('thread.html?id=' + 'a'.repeat(64)) !== -1);
+
 // ============ 10. NIP-19 -> in-page links + quote cards ============
 // REAL data: bos's note 0000004893… quotes 5850f17f… through the "q" tag while
 // also embedding nostr:nevent1… inside its content (Amethyst style).
@@ -518,6 +545,63 @@ console.log('--- 11c. fetchEventById ---');
     script = () => null;
     await note.fetchEventById(ID, 300, ['ws://192.168.1.1', 'wss://router', 'wss://hint.example.com']);
     eq('only the safe relay hint is contacted', made.map(w => w.url).sort(), ['wss://a.example.com', 'wss://b.example.com', 'wss://hint.example.com']);
+
+    note.setRelays([]);
+    NostrGuard.setVerifier(null);
+    delete globalThis.NostrGuard;
+    globalThis.WebSocket = realWS;
+}
+
+// ============ 11d. resolveRepost: empty content still finds the original ============
+console.log('--- 11d. resolveRepost ---');
+{
+    const TARGET = '65fe349c32d8f74f124ec68414567e73842989dd81d3aa557f9bf81b7e22b406';
+    const AUTHOR = '086083335e0d126412986916e3b5f18e28fbdb864e32ba0aa850c8874009259d';
+    const REPOST = {
+        id: '3bcded757edfb885ca53547aefd6b82c4610815f582407a43d159a2c01093cba',
+        pubkey: '16bce6ed5b498e1f794a6d2f1b494e08f6f188a41733d4915eec6c2520b39ac7',
+        sig: 'c'.repeat(128), kind: 6, created_at: 1796533364, content: '',
+        tags: [['e', TARGET, 'wss://relay.momostr.pink/', AUTHOR], ['p', AUTHOR]]
+    };
+    const ORIGINAL = {
+        id: TARGET, pubkey: AUTHOR, sig: 'd'.repeat(128), kind: 1,
+        created_at: 1796529099, content: 'National Anthem of USSR - Red Army Choir', tags: []
+    };
+    const made = [];
+    class FakeWS {
+        constructor(url) { this.url = url; this.sent = []; this.closed = false; made.push(this); setTimeout(() => this.onopen && this.onopen(), 0); }
+        send(s) {
+            this.sent.push(s);
+            const f = JSON.parse(s);
+            if (f[0] !== 'REQ') return;
+            setTimeout(() => {
+                if (this.url === 'wss://relay.momostr.pink/' && f[2] && f[2].ids && f[2].ids[0] === TARGET) {
+                    this.onmessage && this.onmessage({ data: JSON.stringify(['EVENT', f[1], ORIGINAL]) });
+                }
+                this.onmessage && this.onmessage({ data: JSON.stringify(['EOSE', f[1]]) });
+            }, 1);
+        }
+        close() { if (this.closed) return; this.closed = true; setTimeout(() => this.onclose && this.onclose(), 0); }
+    }
+    const realWS = globalThis.WebSocket;
+    globalThis.WebSocket = FakeWS;
+    globalThis.NostrGuard = require('../assets/nostr-guard.js');
+    NostrGuard.setVerifier(() => true);
+    note.setRelays(['wss://relay.damus.io']);
+
+    eq('an empty repost is not treated as already resolved', note.innerOfRepost(REPOST), null);
+    const found = await note.resolveRepost(REPOST);
+    eq('the original note is fetched from the relay hint', found && found.content, ORIGINAL.content);
+    eq('the resolved original is remembered for the card', note.innerOfRepost(REPOST) && note.innerOfRepost(REPOST).id, TARGET);
+    ok('the hint relay was contacted', made.some(w => w.url === 'wss://relay.momostr.pink/'));
+
+    const embeddedInner = Object.assign({}, ORIGINAL, { id: 'e'.repeat(64) });
+    const embedded = Object.assign({}, REPOST, { id: 'f'.repeat(64), content: JSON.stringify(embeddedInner), tags: [] });
+    eq('an embedded inner event still resolves without a fetch', (await note.resolveRepost(embedded) || {}).id, embeddedInner.id);
+
+    NostrGuard.setVerifier(() => false);
+    const forged = Object.assign({}, REPOST, { id: '1'.repeat(64) });
+    eq('a forged original is refused', await note.resolveRepost(forged), null);
 
     note.setRelays([]);
     NostrGuard.setVerifier(null);

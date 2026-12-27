@@ -25,7 +25,7 @@
 (function (global) {
     'use strict';
 
-    var CACHE_NAME = 'phosphor-shell-v5';
+    var CACHE_NAME = 'phosphor-shell-v7';
 
     /* The shell: what must exist for the app to open offline. Kept short on
        purpose. A missing file here fails the whole install, so this list is only

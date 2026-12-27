@@ -56,6 +56,26 @@
         return isEvent(inner) ? inner : null;
     }
 
+    /* Where to look when a kind 6/16 carries no embedded event. NIP-18 allows
+       an empty content; the original id lives in the `e` tag, with an optional
+       relay hint. Measured 2026-12-06: one real repost had empty content, and
+       the note it named was on none of Phosphor's relays — only on the hint. */
+    function repostRef(ev) {
+        if (!ev || (ev.kind !== 6 && ev.kind !== 16) || !Array.isArray(ev.tags)) return null;
+        var eTag = null, pTag = null;
+        for (var i = 0; i < ev.tags.length; i++) {
+            var t = ev.tags[i];
+            if (!eTag && Array.isArray(t) && t[0] === 'e' && isHex64(t[1])) eTag = t;
+            if (!pTag && Array.isArray(t) && t[0] === 'p' && isHex64(t[1])) pTag = t;
+        }
+        if (!eTag) return null;
+        return {
+            id: eTag[1],
+            relay: (typeof eTag[2] === 'string' && eTag[2]) ? eTag[2] : null,
+            author: pTag ? pTag[1] : null
+        };
+    }
+
     /* NIP-09: a kind 5 only removes events by the SAME author. Anyone can sign a
        kind 5 naming any id, so `lookup(id)` must return the event we hold and
        its pubkey decides. Ids we do not hold are left alone. */
@@ -284,6 +304,7 @@
         isHex64: isHex64,
         isEvent: isEvent,
         repostTarget: repostTarget,
+        repostRef: repostRef,
         deletableIds: deletableIds,
         bolt11Msats: bolt11Msats,
         zapSats: zapSats,

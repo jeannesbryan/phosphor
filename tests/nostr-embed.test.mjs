@@ -181,6 +181,13 @@ eq('the default video fallback is stable', embed.videoFallback, 'Video format no
 r = asm('https://a.example/v.mp4', {});
 ok('a video file becomes a <video> block', r.html.includes('<video controls') && r.html.includes('a.example/v.mp4'));
 eq('a video URL is removed from the text', r.text.trim(), '');
+r = asm('National Anthem\nhttps://fedimedia.example/song.opus\nhttps://fedimedia.example/cover.png', {});
+ok('an opus file becomes an <audio> player', r.html.includes('<audio controls') && r.html.includes('song.opus'));
+ok('the cover image still becomes an image block', r.html.includes('cover.png') && r.html.includes('t-media-item'));
+ok('audio is full width, not packed into the image grid', r.html.includes('t-audio-item'));
+eq('audio and image URLs leave the text', r.text.replace(/\s+/g, ' ').trim(), 'National Anthem');
+r = asm('https://a.example/clip.ogg', {});
+ok('.ogg stays a video player', r.html.includes('<video controls') && !r.html.includes('<audio'));
 
 // Safety: a URL that could break out of an HTML attribute is NOT embedded.
 const attacks = [
