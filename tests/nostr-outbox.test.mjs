@@ -228,6 +228,34 @@ function make10002(pubkey, createdAt, tags, idChar = '1') {
     const spreadRes = await router.fanout(signed10002, { alreadyUrls: ['wss://alice-new.example.com'] });
     eq('kind 10002 is spread to discovery indexers per NIP-65', spreadRes.accepted, ['wss://purplepag.es']);
 
+    await router.absorb(make10002(PK_CAROL, 310, [['r', 'wss://outbox-carol.example.com', 'write']], '6'));
+    const opened = [];
+    const many = await router.expandAuthors([PK_BOB, PK_CAROL], {
+        direction: 'write',
+        existingUrls: ['wss://already.example.com/'],
+        connect: (url) => { opened.push(url); return { url }; }
+    });
+    eq('expandAuthors opens a followed author write relay that is not already connected',
+        opened, ['wss://outbox-carol.example.com']);
+    ok('expandAuthors returns the sockets it opened',
+        many.some(x => x.url === 'wss://outbox-carol.example.com'));
+
+    const locked = [];
+    const retryRouter = outbox.createOutbox({ WebSocket: FakeWS, discoveryRelays: ['wss://purplepag.es'] });
+    await retryRouter.absorb(make10002(PK_CAROL, 310, [['r', 'wss://retry-carol.example.com', 'write']], '7'));
+    await retryRouter.expandRelays(PK_CAROL, {
+        direction: 'write',
+        existingUrls: [],
+        connect: () => null
+    });
+    await retryRouter.expandRelays(PK_CAROL, {
+        direction: 'write',
+        existingUrls: [],
+        connect: (url) => { locked.push(url); return { url }; }
+    });
+    eq('a refused connect does not lock that relay out of a later try',
+        locked, ['wss://retry-carol.example.com']);
+
     guard.setVerifier(null);
 }
 
@@ -245,6 +273,14 @@ ok('thread.html expands thread author relays',
     /expandThreadAuthorRelays\(ev\.pubkey\)/.test(readFileSync(join(root, 'thread.html'), 'utf8')));
 ok('notes.html expands article author relays',
     /expandArticleAuthorRelays\(/.test(readFileSync(join(root, 'notes.html'), 'utf8')));
+ok('index.html reads followed authors from their write relays',
+    /expandAuthors\(authors/.test(readFileSync(join(root, 'index.html'), 'utf8'))
+    && /connectFollowingOutboxRelay/.test(readFileSync(join(root, 'index.html'), 'utf8')));
+ok('notifications.html reads followed authors from their write relays',
+    /expandAuthors\(authors/.test(readFileSync(join(root, 'notifications.html'), 'utf8'))
+    && /connectNotifOutboxRelay/.test(readFileSync(join(root, 'notifications.html'), 'utf8')));
+ok('thread.html reads followed authors from their write relays',
+    /expandAuthors\(authors/.test(readFileSync(join(root, 'thread.html'), 'utf8')));
 
 console.log(out.join('\n'));
 console.log('\n' + pass + ' passed, ' + fail + ' failed');

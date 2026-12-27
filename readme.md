@@ -40,7 +40,7 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Pinned Notes (NIP-51):** A profile shows the author's kind 10001 pin list above the feed. On your own profile, `[pin]` / `[unpin]` edits that list.
 *   **Custom Emoji and User Status (NIP-30, NIP-38):** `:shortcode:` images declared by an event are rendered in note text and on profile names/bios. Kind 30315 statuses appear under the profile name; your own profile can set or clear a `general` status.
 *   **Bunker Signing (NIP-46):** Pasting a `bunker://` URI now connects to the remote signer, calls `get_public_key`, and installs a signer so posts, likes, zaps and lists can be signed without copying the user secret into the browser.
-*   **Outbox / Inbox Relay Routing (NIP-65):** Full NIP-65 gossip routing (`assets/nostr-outbox.js`): expands profile, thread, and article queries to the target author's `write` relays, fans out published notes, replies, quotes, and articles to tagged recipients' `read` (inbox) relays plus the author's own `write` relays, and includes an interactive `kind: 10002` (`BOTH` / `WRITE` / `READ`) relay list editor that broadcasts across active relays and discovery indexers (`purplepag.es`, `relay.nostr.net`).
+*   **Outbox / Inbox Relay Routing (NIP-65):** Full NIP-65 gossip routing (`assets/nostr-outbox.js`): expands profile, thread, article, following-feed, and notification queries to the relevant `write` relays, fans out published notes, replies, quotes, and articles to tagged recipients' `read` (inbox) relays plus the author's own `write` relays, and includes an interactive `kind: 10002` (`BOTH` / `WRITE` / `READ`) relay list editor that broadcasts across active relays and discovery indexers (`purplepag.es`, `relay.nostr.net`).
 *   **EOSE Completeness Hints (NIP-67):** Honors `["EOSE", subId, ["finish" | "more" | "auth"]]` hints across pagination (`assets/nostr-paginate.js`) and replaceable list gates (`assets/nostr-sets.js`): closes one-shot paging subscriptions cleanly on EOSE, avoids extra empty page trips when every relay reports `finish`, and holds list edit gates when a relay reports `auth` so NIP-42 authentication can finish before a list is modified.
 *   **Activity & Sport Telemetry Tracking:** Native rendering for outdoor fitness events (Kind 30311 & 33400). Automatically calculates Avg Pace or Avg Speed based on the activity type, acting as a decentralized, text-based alternative to Strava on the Nostr network.
 
@@ -85,7 +85,7 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3640 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3646 assertions
 
 node tests/nostr-guard.test.mjs         # 358 assertions
 node tests/nostr-note.test.mjs          # 254 assertions
@@ -118,7 +118,7 @@ node tests/nostr-nip27.test.mjs         # 63 assertions
 node tests/nostr-article.test.mjs       # 50 assertions
 node tests/reply-thread.test.mjs        # 47 assertions
 node tests/terminal-utilities.test.mjs  # 47 assertions
-node tests/nostr-outbox.test.mjs        # 44 assertions
+node tests/nostr-outbox.test.mjs        # 50 assertions
 node tests/nostr-search.test.mjs        # 36 assertions
 node tests/nostr-bunker.test.mjs        # 13 assertions
 node tests/nostr-mute.test.mjs          # 13 assertions

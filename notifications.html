@@ -61,6 +61,7 @@
     <script src="/assets/form-utils.js?v=20261017i"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
     <script src="/assets/nostr-session.js?v=20261227a"></script>
@@ -74,7 +75,7 @@
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
     <script src="/assets/nostr-relay.js?v=20261225b"></script>
-    <script src="/assets/nostr-outbox.js?v=20261225c"></script>
+    <script src="/assets/nostr-outbox.js?v=20261227g"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -251,23 +252,16 @@
                 outbox: outboxRouter,
                 existingUrls: RELAYS,
                 resolver: profileResolver,
-                connect: function (url, pk) {
-                    return window.NostrProfile.connectAuthorProfileRelay(url, {
-                        pool: relayPool,
-                        baseCount: RELAYS.length,
-                        sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
-                        onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
-                        resolver: profileResolver,
-                        pubkey: pk,
-                        asked: profileOutboxAsked,
-                        outbox: outboxRouter,
-                        sockets: activeSockets
-                    });
+                connect: function (url) {
+                    return connectNotifOutboxRelay(url);
                 }
             });
         }
 
         let RELAYS = []; let BLOSSOM_SERVERS = []; let currentUserPubkey = localStorage.getItem('phosphor_pubkey') || null; let profileCache = {}; let eventsCache = {}; let quoteTargetEvent = null; let relayStatusMap = {}; let relayPool = null;
+        let myFollowing = new Set();
+        let myContactEvent = null;
+        try { JSON.parse(localStorage.getItem('phosphor_following') || '[]').forEach(pk => { if (window.NostrGuard && NostrGuard.isHex64(pk)) myFollowing.add(pk); }); } catch (e) {}
 
         /* ------------------------------------- paging the notification feed
            The feed asked for the newest 50 and never sent `until`, so anything older
@@ -466,27 +460,56 @@
             return window.NostrPulseEvent ? NostrPulseEvent.isExpired(ev) : false;
         }
 
-        function connectMultiRelays() {
-            relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0;
-            RELAYS.forEach(url => {
-                relayStatusMap[url] = false; let socket = new WebSocket(url);
-                socket.onopen = function() {
-                    /* A profile request may have been made before this relay was
-                       open; send it now instead of leaving that person unnamed. */
+        function subscribeNotifications(socket) {
+            let subId = "notifs-" + Math.random().toString(36).substring(2);
+            lastFeedFilter = { "#p": [currentUserPubkey], "kinds": [1, 1111, 6, 7, 16, 20, 21, 22, 34235, 34236] };
+            socket.send(JSON.stringify([ "REQ", subId, Object.assign({}, lastFeedFilter, { "limit": 50 }) ]));
+        }
+
+        let notifOutboxOpened = { n: 0 };
+        function connectNotifOutboxRelay(url) {
+            if (!url || !window.NostrRelay) return null;
+            if (notifOutboxOpened.n >= 32) return null;
+            if (relayPool) relayPool.setTotal(RELAYS.length + (outboxRouter ? outboxRouter.extraUrls().length : 0));
+            let s = window.NostrRelay.connectRelay({
+                url: url,
+                pool: relayPool,
+                sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
+                onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
+                onOpen: function (socket) {
                     if (profileResolver) profileResolver.flush();
-                    relayPool.markOnline(url);
-                    let subId = "notifs-" + Math.random().toString(36).substring(2);
-                    lastFeedFilter = { "#p": [currentUserPubkey], "kinds": [1, 1111, 6, 7, 16, 20, 21, 22, 34235, 34236] };
-                    socket.send(JSON.stringify([ "REQ", subId, Object.assign({}, lastFeedFilter, { "limit": 50 }) ]));
-                    socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }]));
-                    socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }]));
-                };
-                socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); };
-                socket.onmessage = function(event) {
+                    subscribeNotifications(socket);
+                },
+                onMessage: handleNotifRelayMessage
+            });
+            if (s) { activeSockets.push(s); notifOutboxOpened.n++; }
+            return s;
+        }
+        function expandFollowingOutboxes() {
+            if (!outboxRouter || typeof outboxRouter.expandAuthors !== 'function') return;
+            let authors = Array.from(myFollowing).filter(pk => pk && pk !== currentUserPubkey);
+            if (!authors.length) return;
+            outboxRouter.expandAuthors(authors, {
+                direction: 'write',
+                existingUrls: RELAYS,
+                maxTotal: 32,
+                connect: connectNotifOutboxRelay
+            });
+        }
+
+        function handleNotifRelayMessage(event) {
                     try {
                         let data = JSON.parse(event.data);
                         if (data[0] === "EVENT" && data[2]) {
                             let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                            if (ev.kind === 3 && ev.pubkey === currentUserPubkey && window.NostrSets && NostrSets.isNewer(ev, myContactEvent)) {
+                                myContactEvent = ev;
+                                myFollowing.clear();
+                                ev.tags.forEach(t => { if (t[0] === 'p' && NostrGuard.isHex64(t[1])) myFollowing.add(t[1]); });
+                                localStorage.setItem('phosphor_following', JSON.stringify(Array.from(myFollowing)));
+                                expandFollowingOutboxes();
+                                return;
+                            }
                             if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) { let muted = NostrMute.session.absorb(ev, currentUserPubkey); if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['notif-']); return; }
                             if (isExpiredEvent(ev)) return;
                             if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
@@ -513,7 +536,24 @@
                             if (ev.kind === 1 || ev.kind === 6 || ev.kind === 7 || ev.kind === 16 || window.NostrMediaEvent.isMedia(ev)) { eventsCache[ev.id] = ev; renderNotification(ev); }
                         }
                     } catch (err) {}
+        }
+
+        function connectMultiRelays() {
+            relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0;
+            RELAYS.forEach(url => {
+                relayStatusMap[url] = false; let socket = new WebSocket(url);
+                socket.onopen = function() {
+                    /* A profile request may have been made before this relay was
+                       open; send it now instead of leaving that person unnamed. */
+                    if (profileResolver) profileResolver.flush();
+                    relayPool.markOnline(url);
+                    subscribeNotifications(socket);
+                    socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }]));
+                    socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }]));
+                    socket.send(JSON.stringify(["REQ", "my-contacts-" + Math.random(), { "kinds": [3], "authors": [currentUserPubkey], "limit": 1 }]));
                 };
+                socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); };
+                socket.onmessage = function(event) { handleNotifRelayMessage(event); };
                 /* NIP-42. The page handler above ignores frames it does not
                    recognise, so an AUTH request was dropped silently. The shared
                    wrapper answers it and records the outcome, so "the relay asked"
@@ -524,6 +564,7 @@
                 });
                 activeSockets.push(socket);
             });
+            expandFollowingOutboxes();
         }
 
         function updatePostUI(pubkey) { let info = profileCache[pubkey]; if (!info || info.pending) return; document.querySelectorAll(`.author-${pubkey}`).forEach(el => { el.textContent = info.name; }); document.querySelectorAll(`.handle-${pubkey}`).forEach(el => { el.innerHTML = info.handleLine || info.handle || `@${pubkey.substring(0, 8)}`; if (window.NostrNip05) window.NostrNip05.applyTo(el, info.nip05, pubkey); }); document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) el.innerHTML = `<img src="${escapeHtml(info.picture)}" alt="Avatar">`; }); }

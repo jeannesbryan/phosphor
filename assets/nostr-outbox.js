@@ -352,6 +352,141 @@
             return p;
         }
 
+        /* One REQ for many authors' kind 10002 lists. Used by the following
+           feed: looking each followed pubkey up on its own opened a discovery
+           socket per person. */
+        function lookupMany(pubkeys, lookupOpts) {
+            lookupOpts = lookupOpts || {};
+            var list = [];
+            var seen = {};
+            (Array.isArray(pubkeys) ? pubkeys : []).forEach(function (pk) {
+                if (!isHex64(pk) || seen[pk]) return;
+                seen[pk] = true;
+                list.push(pk);
+            });
+            if (!list.length) return Promise.resolve({});
+            var missing = list.filter(function (pk) { return lookupOpts.force || !parsedMap[pk]; });
+            if (!missing.length) {
+                var cached = {};
+                list.forEach(function (pk) { cached[pk] = parsedMap[pk] || null; });
+                return Promise.resolve(cached);
+            }
+            if (typeof WS !== 'function') {
+                var offline = {};
+                list.forEach(function (pk) { offline[pk] = parsedMap[pk] || null; });
+                return Promise.resolve(offline);
+            }
+
+            return new Promise(function (resolve) {
+                var sub = 'nip65-many-' + Math.random().toString(36).slice(2, 8);
+                var req = JSON.stringify(['REQ', sub, { kinds: [KIND_RELAY_LIST], authors: missing }]);
+                var tempSockets = [];
+                var listeners = [];
+                var pendingVerify = 0;
+                var totalSources = 0;
+                var endedSources = 0;
+                var done = false;
+
+                function finish() {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(timer);
+                    listeners.forEach(function (l) {
+                        try { l.sock.removeEventListener('message', l.fn); } catch (e) {}
+                        try { l.sock.send(JSON.stringify(['CLOSE', sub])); } catch (e) {}
+                    });
+                    tempSockets.forEach(function (s) {
+                        try { s.close(); } catch (e) {}
+                    });
+                    var out = {};
+                    list.forEach(function (pk) { out[pk] = parsedMap[pk] || null; });
+                    resolve(out);
+                }
+
+                function maybeFinish() {
+                    if (endedSources >= totalSources && pendingVerify === 0) finish();
+                }
+
+                var timer = setTimeout(finish, lookupOpts.timeoutMs || lookupTimeoutMs);
+
+                function handleFrame(raw, onEoseCloseSocket) {
+                    var msg;
+                    try { msg = JSON.parse(raw); } catch (e) { return false; }
+                    if (!Array.isArray(msg) || msg[1] !== sub) return false;
+                    if (msg[0] === 'EVENT' && msg[2] && msg[2].kind === KIND_RELAY_LIST && seen[msg[2].pubkey]) {
+                        pendingVerify++;
+                        absorb(msg[2], { allowLocal: !!lookupOpts.allowLocal }).then(function () {
+                            pendingVerify--;
+                            maybeFinish();
+                        });
+                    } else if (msg[0] === 'EOSE' || msg[0] === 'CLOSED') {
+                        if (onEoseCloseSocket) {
+                            try { onEoseCloseSocket.send(JSON.stringify(['CLOSE', sub])); onEoseCloseSocket.close(); } catch (e) {}
+                        }
+                        return true;
+                    }
+                    return false;
+                }
+
+                var existing = (getSockets() || []).filter(function (s) { return s && s.readyState === 1; });
+                var usedUrls = {};
+                existing.forEach(function (sock) {
+                    var norm = normalizeRelayUrl(sock.url || '', { allowLocal: true });
+                    if (norm) usedUrls[norm] = true;
+                    if (typeof sock.addEventListener !== 'function') return;
+                    totalSources++;
+                    var ended = false;
+                    var fn = function (e) {
+                        if (ended) return;
+                        if (handleFrame(e.data, null)) {
+                            ended = true;
+                            endedSources++;
+                            maybeFinish();
+                        }
+                    };
+                    try {
+                        sock.addEventListener('message', fn);
+                        listeners.push({ sock: sock, fn: fn });
+                        sock.send(req);
+                    } catch (e) {
+                        ended = true;
+                        endedSources++;
+                    }
+                });
+
+                discoveryRelays.forEach(function (rawUrl) {
+                    var url = normalizeRelayUrl(rawUrl, { allowLocal: false });
+                    if (!url || usedUrls[url]) return;
+                    usedUrls[url] = true;
+                    var ws;
+                    try { ws = new WS(url); } catch (e) { return; }
+                    totalSources++;
+                    tempSockets.push(ws);
+                    var ended = false;
+                    ws.onopen = function () {
+                        try { ws.send(req); } catch (e) {}
+                    };
+                    ws.onmessage = function (e) {
+                        if (ended) return;
+                        if (handleFrame(e.data, ws)) {
+                            ended = true;
+                            endedSources++;
+                            maybeFinish();
+                        }
+                    };
+                    ws.onerror = function () {};
+                    ws.onclose = function () {
+                        if (ended) return;
+                        ended = true;
+                        endedSources++;
+                        maybeFinish();
+                    };
+                });
+
+                if (totalSources === 0) finish();
+            });
+        }
+
         /* Discover & open up to `maxExtra` outbox/inbox relays for `pubkey` that are
            not already in `existingUrls`, calling `onOpen(socket, url)` on each. */
         function expandRelays(pubkey, expandOpts) {
@@ -368,6 +503,7 @@
                     if (typeof expandOpts.connect === 'function') {
                         var s = expandOpts.connect(url);
                         if (s) created.push({ url: url, socket: s });
+                        else delete openedUrls[url];
                     } else if (typeof WS === 'function') {
                         try {
                             var ws = new WS(url);
@@ -377,10 +513,44 @@
                             };
                             ws.onerror = function () {};
                             created.push({ url: url, socket: ws });
-                        } catch (e) {}
+                        } catch (e) { delete openedUrls[url]; }
+                    } else {
+                        delete openedUrls[url];
                     }
                 });
                 return created;
+            });
+        }
+
+        /* Open write relays for every followed author, with one shared socket
+           cap. A following feed that only asked the user's own relays missed
+           notes that live solely on an author's outbox, measured 2026-12-27
+           with Yonle: kind 10002 listed only wss://relay.momostr.pink. */
+        function expandAuthors(pubkeys, expandOpts) {
+            expandOpts = expandOpts || {};
+            var list = [];
+            var seen = {};
+            (Array.isArray(pubkeys) ? pubkeys : []).forEach(function (pk) {
+                if (!isHex64(pk) || seen[pk]) return;
+                seen[pk] = true;
+                list.push(pk);
+            });
+            if (!list.length) return Promise.resolve([]);
+            var maxTotal = typeof expandOpts.maxTotal === 'number' ? expandOpts.maxTotal : 32;
+            var openedAtStart = Object.keys(openedUrls).length;
+            return lookupMany(list, expandOpts).then(function () {
+                var created = [];
+                var chain = Promise.resolve();
+                list.forEach(function (pk) {
+                    chain = chain.then(function () {
+                        if ((Object.keys(openedUrls).length - openedAtStart) >= maxTotal) return [];
+                        return expandRelays(pk, expandOpts).then(function (got) {
+                            created = created.concat(got || []);
+                            return got;
+                        });
+                    });
+                });
+                return chain.then(function () { return created; });
             });
         }
 
@@ -491,7 +661,9 @@
         return {
             absorb: absorb,
             lookup: lookup,
+            lookupMany: lookupMany,
             expandRelays: expandRelays,
+            expandAuthors: expandAuthors,
             fanout: fanout,
             getCached: function (pubkey) { return parsedMap[pubkey] || null; },
             getRawEvent: function (pubkey) { return rawEvents[pubkey] || null; },
