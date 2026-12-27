@@ -929,6 +929,108 @@
        old order) matched the npub inside href="https://njump.me/npub1…" and
        spliced a second tag into the attribute. The placeholder uses NUL, which
        escapeHtml output never contains and the id regex cannot match. */
+    function safeEmojiUrl(url) {
+        if (global.NostrGuard && typeof global.NostrGuard.safeHttpUrl === 'function') {
+            return global.NostrGuard.safeHttpUrl(url);
+        }
+        return (typeof url === 'string' && /^https:\/\/[^\s]+$/i.test(url)) ? url : null;
+    }
+
+    /* NIP-30: ["emoji", shortcode, url]. Only https images, and only the
+       shortcodes the event itself declared. */
+    function emojiMap(ev) {
+        var map = {};
+        var tags = (ev && Array.isArray(ev.tags)) ? ev.tags : [];
+        for (var i = 0; i < tags.length; i++) {
+            var t = tags[i];
+            if (!Array.isArray(t) || t[0] !== 'emoji') continue;
+            var code = typeof t[1] === 'string' ? t[1] : '';
+            if (!/^[A-Za-z0-9_-]+$/.test(code)) continue;
+            var href = safeEmojiUrl(t[2]);
+            if (!href) continue;
+            map[code] = href;
+        }
+        return map;
+    }
+
+    function mapTextNodes(html, fn) {
+        return String(html || '').replace(/(<[^>]+>)|([^<]+)/g, function (_, tag, text) {
+            return tag ? tag : fn(text);
+        });
+    }
+
+    function emojifyHtml(html, ev) {
+        var map = emojiMap(ev);
+        if (!Object.keys(map).length) return html;
+        return mapTextNodes(html, function (text) {
+            return text.replace(/:([A-Za-z0-9_-]+):/g, function (all, code) {
+                var href = map[code];
+                if (!href) return all;
+                return '<img class="t-custom-emoji" src="' + escapeAttr(href) + '" alt=":'
+                    + escapeAttr(code) + ':" title=":' + escapeAttr(code) + ':">';
+            });
+        });
+    }
+
+    function linkifyHashtags(html) {
+        return mapTextNodes(html, function (text) {
+            /* `&` is excluded so `&#039;` is not mistaken for the hashtag #039. */
+            return text.replace(/(^|[^A-Za-z0-9_\/&])#([A-Za-z0-9_]+)/g, function (all, lead, tag) {
+                return lead + '<a class="t-hashtag" href="hashtag.html?t=' + encodeURIComponent(tag.toLowerCase())
+                    + '">#' + tag + '</a>';
+            });
+        });
+    }
+
+    function hashtagChips(ev) {
+        var tags = (ev && Array.isArray(ev.tags)) ? ev.tags : [];
+        var seen = {};
+        var html = [];
+        for (var i = 0; i < tags.length; i++) {
+            var t = tags[i];
+            if (!Array.isArray(t) || t[0] !== 't' || typeof t[1] !== 'string') continue;
+            var tag = t[1].trim().replace(/^#/, '');
+            if (!/^[A-Za-z0-9_]+$/.test(tag)) continue;
+            var key = tag.toLowerCase();
+            if (seen[key]) continue;
+            seen[key] = true;
+            html.push('<a class="t-hashtag" href="hashtag.html?t=' + encodeURIComponent(key) + '">#'
+                + escapeHtml(tag) + '</a>');
+        }
+        return html.length ? '<div class="t-hashtag-row">' + html.join(' ') + '</div>' : '';
+    }
+
+    /* NIP-38 kind 30315. Empty content clears the status. An expired status is
+       treated as absent. */
+    function parseStatus(ev, nowSec) {
+        if (!ev || ev.kind !== 30315) return null;
+        var tags = Array.isArray(ev.tags) ? ev.tags : [];
+        var type = 'general';
+        var expires = 0;
+        var link = '';
+        for (var i = 0; i < tags.length; i++) {
+            var t = tags[i];
+            if (!Array.isArray(t)) continue;
+            if (t[0] === 'd' && t[1]) type = String(t[1]);
+            if (t[0] === 'expiration') expires = parseInt(t[1], 10) || 0;
+            if (t[0] === 'r' && typeof t[1] === 'string') link = t[1];
+        }
+        var now = typeof nowSec === 'number' ? nowSec : Math.floor(Date.now() / 1000);
+        if (expires && now >= expires) return null;
+        var content = typeof ev.content === 'string' ? ev.content : '';
+        if (!content) return { type: type, content: '', cleared: true, created_at: ev.created_at, link: link };
+        return { type: type, content: content, cleared: false, created_at: ev.created_at, link: link, event: ev };
+    }
+
+    function newerStatus(candidate, current) {
+        if (!candidate) return current || null;
+        if (!current) return candidate;
+        if (Number(candidate.created_at) !== Number(current.created_at)) {
+            return Number(candidate.created_at) > Number(current.created_at) ? candidate : current;
+        }
+        return String(candidate.id) < String(current.id) ? candidate : current;
+    }
+
     function renderContentText(text, ev) {
         var out = escapeHtml(String(text == null ? '' : text).trim().replace(/\u0000/g, ''));
         var links = [];
@@ -940,7 +1042,9 @@
             return '\u0000' + (links.length - 1) + '\u0000';
         });
         out = linkifyNostrUris(out, ev);
-        return out.replace(/\u0000(\d+)\u0000/g, function (m, i) { return links[+i]; });
+        out = out.replace(/\u0000(\d+)\u0000/g, function (m, i) { return links[+i]; });
+        out = emojifyHtml(out, ev);
+        return linkifyHashtags(out);
     }
 
     function escapeAttr(s) {
@@ -977,7 +1081,11 @@
         '.t-quote-author{font-weight:bold;}',
         '.t-quote-handle{font-size:0.92em;opacity:0.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
         '.t-quote-body{font-size:0.9em;margin-top:6px;white-space:pre-wrap;word-break:break-word;}',
-        '.t-quote-media img{max-width:100%;margin-top:8px;border:1px solid var(--yt-border, #2a2a2a);}'
+        '.t-quote-media img{max-width:100%;margin-top:8px;border:1px solid var(--yt-border, #2a2a2a);}',
+        '.t-custom-emoji{height:1.2em;width:auto;vertical-align:-0.2em;margin:0 1px;}',
+        '.t-hashtag{color:var(--t-green);text-decoration:none;}',
+        '.t-hashtag:hover{text-decoration:underline;}',
+        '.t-hashtag-row{margin-top:8px;font-size:0.85em;opacity:0.85;}'
     ];
 
     function install() {
@@ -1011,6 +1119,12 @@
         notePageUrl: notePageUrl,
         linkifyNostrUris: linkifyNostrUris,
         renderContentText: renderContentText,
+        emojiMap: emojiMap,
+        emojifyHtml: emojifyHtml,
+        linkifyHashtags: linkifyHashtags,
+        hashtagChips: hashtagChips,
+        parseStatus: parseStatus,
+        newerStatus: newerStatus,
         escapeHtml: escapeHtml,
         githubRepo: githubRepo,
         repoCardHtml: repoCardHtml,

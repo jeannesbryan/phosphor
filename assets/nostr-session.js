@@ -79,15 +79,19 @@
         var read = opts.read;
         if (typeof read !== 'function') return Promise.resolve({ action: 'none' });
 
-        var rawHex = null, savedNcryptsec = null;
+        var rawHex = null, savedNcryptsec = null, bunkerUri = null, bunkerSk = null;
         try {
             rawHex = read('phosphor_privkey_temp');
             if (!rawHex) rawHex = read('phosphor_privkey');
             savedNcryptsec = read('phosphor_ncryptsec');
+            bunkerUri = read('phosphor_bunker_uri');
+            bunkerSk = read('phosphor_bunker_sk');
         } catch (e) {
             /* Unreadable storage is not a crash: treat it as "nothing saved". */
             rawHex = null;
             savedNcryptsec = null;
+            bunkerUri = null;
+            bunkerSk = null;
         }
 
         var pubkey = opts.pubkey || null;
@@ -111,6 +115,34 @@
            sign anything. Showing a signed-in UI in that state is the bug this
            branch exists to prevent. */
         if (savedNcryptsec && !hasSigner && !rawHex) {
+            return Promise.resolve({ action: 'clear-pubkey' });
+        }
+
+        /* A bunker session stores the URI and the disposable client key, never
+           the user secret. Without the client key the page cannot sign, so a
+           leftover pubkey is cleared the same way a locked ncryptsec is. */
+        if (bunkerUri && bunkerSk && pubkey && !rawHex && !hasSigner) {
+            var restoreBunker = opts.restoreBunker
+                || (global.NostrBunker && typeof global.NostrBunker.restore === 'function'
+                    ? function (info) { return global.NostrBunker.restore(info); }
+                    : null);
+            if (!restoreBunker) return Promise.resolve({ action: 'clear-pubkey' });
+            return Promise.resolve().then(function () {
+                return restoreBunker({
+                    uri: bunkerUri,
+                    clientSkHex: bunkerSk,
+                    expectedPubkey: pubkey,
+                    timeoutMs: opts.bunkerTimeoutMs
+                });
+            }).then(function (result) {
+                if (result && result.ok) return { action: 'restore' };
+                return { action: 'clear-pubkey' };
+            }).catch(function (e) {
+                if (typeof opts.log === 'function') opts.log(e);
+                return { action: 'clear-pubkey' };
+            });
+        }
+        if (bunkerUri && pubkey && !hasSigner && !rawHex) {
             return Promise.resolve({ action: 'clear-pubkey' });
         }
 
@@ -162,6 +194,7 @@
         'phosphor_privkey',
         'phosphor_ncryptsec',
         'phosphor_bunker_uri',
+        'phosphor_bunker_sk',
         /* Not a credential, and that is exactly why it was being missed. It maps
            "local@domain|pubkey" to valid/invalid, so after a logout it still lists
            which NIP-05 identities were verified from this browser. Written by the

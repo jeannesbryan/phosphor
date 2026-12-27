@@ -354,6 +354,17 @@ ok('an article quote card -> notes',
 // ============ 11. note text rendering (one rule, ten call sites) ============
 console.log('--- 11. renderContentText ---');
 eq('plain text passes through', note.renderContentText('hello world', { tags: [] }), 'hello world');
+ok('a hashtag becomes a link', note.renderContentText('hello #Nostr', { tags: [] }).indexOf('hashtag.html?t=nostr') !== -1);
+ok('an apostrophe entity is not turned into hashtag #039',
+    note.renderContentText("week's issue #nostr", { tags: [] }).indexOf('hashtag.html?t=039') === -1);
+ok('the real hashtag beside an apostrophe still links',
+    note.renderContentText("week's issue #nostr", { tags: [] }).indexOf('hashtag.html?t=nostr') !== -1);
+ok('a declared custom emoji becomes an image',
+    note.renderContentText('hi :soapbox:', { tags: [['emoji', 'soapbox', 'https://example.com/soap.png']] }).indexOf('t-custom-emoji') !== -1);
+ok('an undeclared shortcode stays text',
+    note.renderContentText('hi :soapbox:', { tags: [] }).indexOf(':soapbox:') !== -1);
+ok('a javascript emoji url is refused',
+    note.renderContentText('hi :x:', { tags: [['emoji', 'x', 'javascript:alert(1)']] }).indexOf('<img') === -1);
 eq('the text is trimmed', note.renderContentText('  hi  ', { tags: [] }), 'hi');
 eq('null is safe', note.renderContentText(null, { tags: [] }), '');
 ok('a URL becomes a link', note.renderContentText('see https://a.example/x', { tags: [] }).indexOf('<a href="https://a.example/x"') !== -1);
@@ -521,7 +532,7 @@ const { dirname, join } = await import('node:path');
 const { fileURLToPath } = await import('node:url');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PAGES = ['index.html', 'profile.html', 'thread.html', 'notes.html',
-               'notifications.html', 'bookmark.html', 'relay.html'];
+               'notifications.html', 'bookmark.html', 'relay.html', 'hashtag.html'];
 let calls = 0, copies = 0;
 for (const p of PAGES) {
     let html = readFileSync(join(root, p), 'utf8');
@@ -529,7 +540,7 @@ for (const p of PAGES) {
     calls += (html.match(/renderContentText\(/g) || []).length;
     copies += (html.match(/contentText\.replace\(\/\(https/g) || []).length;
 }
-eq('ten text pipelines use the shared rule', calls, 10);
+eq('twelve text pipelines use the shared rule', calls, 12);
 /* The two SPORT branches (index, profile) do escape + linkify bare URLs but
    deliberately do NOT resolve NIP-19 ids, so they must never be wired to
    renderContentText. They now delegate to NostrCard.renderText instead, which is

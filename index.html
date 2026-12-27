@@ -50,7 +50,7 @@
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
     <!-- Note structure rules: which notes are replies (NIP-10), which quote
          (NIP-18), and the GitHub link preview card. -->
-    <script src="/assets/nostr-note.js?v=20261225b"></script>
+    <script src="/assets/nostr-note.js?v=20261227b"></script>
     <!-- One definition of "is this a 24H pulse". This rule used to be written
          by hand on seven pages, and the copies had already drifted. -->
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
@@ -76,14 +76,16 @@
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261225b"></script>
-    <script src="/assets/nostr-sets.js?v=20261225c"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261225b"></script>
+    <script src="/assets/nostr-session.js?v=20261227a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261116a"></script>
+    <script src="/assets/nostr-login.js?v=20261227a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
     <script src="/assets/nostr-relay.js?v=20261225b"></script>
     <!-- NIP-65 Outbox/Inbox routing and kind 10002 relay list editor. -->
@@ -94,7 +96,7 @@
     <!-- Pure card helpers: tag reading, JSON payload, linkify, pace maths. -->
     <script src="/assets/nostr-card.js?v=20261116a"></script>
     <!-- The feed card renderer, lifted out of this page. -->
-    <script src="/assets/nostr-feed-card.js?v=20261225c"></script>
+    <script src="/assets/nostr-feed-card.js?v=20261227a"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -959,7 +961,7 @@
             if (!currentUserPubkey) return;
             RELAYS.forEach(url => {
                 let sock = new WebSocket(url);
-                sock.onopen = () => sock.send(JSON.stringify(["REQ", "my-data", {kinds:[0, 3, 10002, 10003, 10063, 30003], authors:[currentUserPubkey]}]));
+                sock.onopen = () => sock.send(JSON.stringify(["REQ", "my-data", {kinds:[0, 3, 10000, 10002, 10003, 10063, 30003], authors:[currentUserPubkey]}]));
                 sock.onmessage = (e) => {
                     let d = JSON.parse(e.data);
                     if (d[0] === "EOSE") {
@@ -987,6 +989,10 @@
                                 if (meta.picture) userAvatarBox.innerHTML = `<img src="${escapeHtml(meta.picture)}" alt="Me">`;
                                 updatePostUI(currentUserPubkey);
                             } catch(err){}
+                        }
+                        if (d[2].kind === 10000 && d[2].pubkey === currentUserPubkey && window.NostrMute) {
+                            let muted = NostrMute.session.absorb(d[2], currentUserPubkey);
+                            if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['post-', 'search-post-']);
                         }
                         if (NostrSets.isBookmarkList(d[2]) && d[2].pubkey === currentUserPubkey) {
                             NostrSets.gate.mark('bookmarks');
@@ -1472,6 +1478,7 @@ function renderPost(ev, repostEv = null) {
             /* The renderer lives in assets/nostr-feed-card.js. It was 326 lines here
                and untestable; only the state below is page-owned. */
             if (!window.NostrFeedCard) return;
+            if (window.NostrMute && (NostrMute.session.shouldHide(ev) || (repostEv && NostrMute.session.shouldHide(repostEv)))) return;
             window.NostrFeedCard.renderFeedCard(ev, repostEv, {
                 profileCache: profileCache,
                 eventsCache: eventsCache,

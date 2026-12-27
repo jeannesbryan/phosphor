@@ -116,7 +116,7 @@ ok('the cache name carries a version', /-v\d+$/.test(sw.CACHE_NAME));
 
 /* Every page must register the worker, or none of this runs. */
 {
-    const PAGES = ['index.html', 'compose.html', 'notifications.html', 'notes.html', 'profile.html', 'thread.html', 'bookmark.html', 'relay.html', 'activity.html'];
+    const PAGES = ['index.html', 'compose.html', 'notifications.html', 'notes.html', 'profile.html', 'thread.html', 'bookmark.html', 'relay.html', 'activity.html', 'hashtag.html'];
     for (const p of PAGES) {
         const src = readFileSync(join(root, p), 'utf8');
         ok(p + ': registers the service worker',

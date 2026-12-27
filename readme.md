@@ -34,7 +34,11 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Live Zap Receipt Counters:** Every post card tallies incoming kind-9735 zap receipts through the shared metrics engine and renders a running `[⚡ sats]` total right next to the like/repost buttons — deduplicated across relays and isolated per post.
 *   **Multi-Relay Connection:** Pull and broadcast data across multiple relays independently and simultaneously.
 *   **Targeted Relay Explorer:** Click on any verified NIP-05 domain on a user's profile to instantly open a dedicated timeline isolated to that specific node/instance.
-*   **Mute / Block List (NIP-51):** Seamlessly block noisy nodes or spam with synchronized Muted Lists (Kind 10000) that automatically filter out unwanted content across devices.
+*   **Mute / Block List (NIP-51):** Kind 10000 mute lists hide matching pubkeys, words, hashtags and threads on the timeline, profile, relay explorer, bookmarks, notifications, threads and hashtag pages. Words and hashtags can be added from your own profile.
+*   **Hashtag Feeds:** `#tags` in notes and `t` tags on articles link to `hashtag.html?t=…`, which asks relays for kind 1 notes and kind 30023 articles carrying that tag.
+*   **Pinned Notes (NIP-51):** A profile shows the author's kind 10001 pin list above the feed. On your own profile, `[pin]` / `[unpin]` edits that list.
+*   **Custom Emoji and User Status (NIP-30, NIP-38):** `:shortcode:` images declared by an event are rendered in note text and on profile names/bios. Kind 30315 statuses appear under the profile name; your own profile can set or clear a `general` status.
+*   **Bunker Signing (NIP-46):** Pasting a `bunker://` URI now connects to the remote signer, calls `get_public_key`, and installs a signer so posts, likes, zaps and lists can be signed without copying the user secret into the browser.
 *   **Outbox / Inbox Relay Routing (NIP-65):** Full NIP-65 gossip routing (`assets/nostr-outbox.js`): expands profile, thread, and article queries to the target author's `write` relays, fans out published notes, replies, quotes, and articles to tagged recipients' `read` (inbox) relays plus the author's own `write` relays, and includes an interactive `kind: 10002` (`BOTH` / `WRITE` / `READ`) relay list editor that broadcasts across active relays and discovery indexers (`purplepag.es`, `relay.nostr.net`).
 *   **EOSE Completeness Hints (NIP-67):** Honors `["EOSE", subId, ["finish" | "more" | "auth"]]` hints across pagination (`assets/nostr-paginate.js`) and replaceable list gates (`assets/nostr-sets.js`): closes one-shot paging subscriptions cleanly on EOSE, avoids extra empty page trips when every relay reports `finish`, and holds list edit gates when a relay reports `auth` so NIP-42 authentication can finish before a list is modified.
 *   **Activity & Sport Telemetry Tracking:** Native rendering for outdoor fitness events (Kind 30311 & 33400). Automatically calculates Avg Pace or Avg Speed based on the activity type, acting as a decentralized, text-based alternative to Strava on the Nostr network.
@@ -80,14 +84,14 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 34 files, 3503 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3567 assertions
 
-node tests/nostr-guard.test.mjs         # 332 assertions
-node tests/nostr-note.test.mjs          # 235 assertions
-node tests/nostr-session.test.mjs       # 173 assertions
+node tests/nostr-guard.test.mjs         # 350 assertions
+node tests/nostr-note.test.mjs          # 241 assertions
+node tests/nostr-session.test.mjs       # 176 assertions
 node tests/nostr-profile.test.mjs       # 160 assertions
 node tests/nostr-media-event.test.mjs   # 157 assertions
-node tests/nostr-sets.test.mjs          # 137 assertions
+node tests/nostr-sets.test.mjs          # 139 assertions
 node tests/nostr-like.test.mjs          # 133 assertions
 node tests/nostr-embed.test.mjs         # 130 assertions
 node tests/nostr-imeta.test.mjs         # 122 assertions
@@ -95,7 +99,7 @@ node tests/nostr-count.test.mjs         # 118 assertions
 node tests/nostr-report.test.mjs        # 117 assertions
 node tests/nostr-auth.test.mjs          # 114 assertions
 node tests/nostr-pulse-event.test.mjs   # 112 assertions
-node tests/nostr-login.test.mjs         # 111 assertions
+node tests/nostr-login.test.mjs         # 114 assertions
 node tests/blossom-auth.test.mjs        # 100 assertions
 node tests/nostr-paginate.test.mjs      # 96 assertions
 node tests/nostr-relay.test.mjs         # 94 assertions
@@ -103,7 +107,7 @@ node tests/nostr-comment.test.mjs       # 82 assertions
 node tests/nostr-util.test.mjs          # 82 assertions
 node tests/nostr-card.test.mjs          # 80 assertions
 node tests/nostr-nip05.test.mjs         # 79 assertions
-node tests/sw.test.mjs                  # 79 assertions
+node tests/sw.test.mjs                  # 84 assertions
 node tests/og-image.test.mjs            # 78 assertions
 node tests/nostr-auth-state.test.mjs    # 72 assertions
 node tests/nostr-relay-info.test.mjs    # 68 assertions
@@ -112,9 +116,11 @@ node tests/nostr-feed-card.test.mjs     # 63 assertions
 node tests/nostr-nip27.test.mjs         # 63 assertions
 node tests/nostr-article.test.mjs       # 50 assertions
 node tests/reply-thread.test.mjs        # 47 assertions
-node tests/terminal-utilities.test.mjs  # 46 assertions
+node tests/terminal-utilities.test.mjs  # 47 assertions
 node tests/nostr-outbox.test.mjs        # 44 assertions
 node tests/nostr-search.test.mjs        # 36 assertions
+node tests/nostr-bunker.test.mjs        # 13 assertions
+node tests/nostr-mute.test.mjs          # 13 assertions
 node tests/nostr-notif-order.test.mjs   # 29 assertions
 ```
 

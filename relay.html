@@ -38,7 +38,7 @@
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261225b"></script>
+    <script src="/assets/nostr-note.js?v=20261227b"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -60,14 +60,16 @@
     <script src="/assets/nostr-auth.js?v=20261225b"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261225b"></script>
-    <script src="/assets/nostr-sets.js?v=20261225c"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261225b"></script>
+    <script src="/assets/nostr-session.js?v=20261227a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261116a"></script>
+    <script src="/assets/nostr-login.js?v=20261227a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Reach events older than the newest 60 on this relay. -->
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
@@ -749,7 +751,7 @@
                     if (profileResolver) profileResolver.flush();
                     relayPool.markOnline(url);
                     if (url === targetWsUrl) { socket.send(JSON.stringify(["REQ", "target-relay-feed", { "kinds": [1, 6, 16, 20, 21, 22, 34235, 34236, 30023, 30311, 33400], "limit": 60 }])); lastFeedFilter = { "kinds": [1, 6, 16, 20, 21, 22, 34235, 34236, 30023, 30311, 33400] }; }
-                    if (currentUserPubkey && OWN_RELAYS.includes(url)) { socket.send(JSON.stringify(["REQ", "my-bkmrk-" + url, { "kinds": [10003, 30003], "authors": [currentUserPubkey] }])); }
+                    if (currentUserPubkey && OWN_RELAYS.includes(url)) { socket.send(JSON.stringify(["REQ", "my-bkmrk-" + url, { "kinds": [10003, 30003], "authors": [currentUserPubkey] }])); socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }])); }
                 };
                 socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); };
                 socket.onmessage = function(event) {
@@ -759,6 +761,7 @@
                         if (window.NostrCount && window.NostrCount.handleMessage(data)) return;
                         if (data[0] === "EVENT" && data[2]) {
                             let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                            if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) { let muted = NostrMute.session.absorb(ev, currentUserPubkey); if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['reply-', 'relay-search-']); return; }
                             if (isExpiredEvent(ev)) return;
                             // Machine notes (JSON presence/telemetry) are not shown —
                             // the relay explorer is flooded by them and their JSON
@@ -830,6 +833,7 @@
         }
 
         function renderEvent(ev, targetContainer, preserveOrder) {
+            if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
             let box = targetContainer || feedContainer;
             let idPrefix = (box === feedContainer) ? 'reply-' : 'relay-search-';
             if (box === feedContainer && feedContainer.querySelector('p')) { feedContainer.innerHTML = ''; }

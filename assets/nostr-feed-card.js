@@ -325,6 +325,7 @@
                         : escapeHtml(contentText.trim());
 
                     contentHtml = `<div class="t-feed-content ${blurClass}" onclick="this.classList.remove('t-spoiler'); this.style.cursor='text';">${contentText}</div>`;
+                    if (window.NostrNote && NostrNote.hashtagChips) contentHtml += NostrNote.hashtagChips(ev);
                 }
 
                 let pulseBadge = isPulse ? `<div class="t-badge text-success mb-2">> 24H_PULSE / ${escapeHtml(expTimeStr)}</div>` : "";

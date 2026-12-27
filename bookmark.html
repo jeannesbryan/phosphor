@@ -38,7 +38,7 @@
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261225b"></script>
+    <script src="/assets/nostr-note.js?v=20261227b"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -60,13 +60,15 @@
     <script src="/assets/nostr-guard.js?v=20261225b"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261225b"></script>
+    <script src="/assets/nostr-session.js?v=20261227a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261116a"></script>
+    <script src="/assets/nostr-login.js?v=20261227a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- NIP-51: kind 30003 is addressable, so `d` names the set. -->
-    <script src="/assets/nostr-sets.js?v=20261225c"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
     <script src="/assets/nostr-relay.js?v=20261225b"></script>
 </head>
@@ -527,6 +529,7 @@
                     if (profileResolver) profileResolver.flush();
                     relayPool.markOnline(url);
                     socket.send(JSON.stringify(["REQ", "my-bookmarks", { "kinds": [10003, 30003], "authors": [currentUserPubkey] }]));
+                    socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }]));
                     socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }]));
                 };
                 socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); };
@@ -537,6 +540,7 @@
                         if (window.NostrCount && window.NostrCount.handleMessage(data)) return;
                         if (data[0] === "EVENT" && data[2]) {
                             let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                            if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) { let muted = NostrMute.session.absorb(ev, currentUserPubkey); if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['post-']); return; }
                             if (isExpiredEvent(ev)) return;
                             if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
                             if (ev.kind === 5) { NostrGuard.deletableIds(ev, id => eventsCache[id]).forEach(id => { let oldCard = document.getElementById(`post-${id}`); if (oldCard) oldCard.remove(); }); return; }
@@ -625,6 +629,7 @@
         function updatePostUI(pubkey) { let info = profileCache[pubkey]; if (!info || info.pending) return; document.querySelectorAll(`.author-${pubkey}`).forEach(el => { el.textContent = info.name; }); document.querySelectorAll(`.handle-${pubkey}`).forEach(el => { el.textContent = `${info.handle}`; if (window.NostrNip05) window.NostrNip05.applyTo(el, info.nip05, pubkey); }); document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) el.innerHTML = `<img src="${escapeHtml(info.picture)}" alt="Avatar">`; }); }
 
         function renderSavedPost(ev) {
+            if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
             if (document.getElementById(`post-${ev.id}`)) return;
             let syncInd = document.getElementById('syncIndicator'); if (syncInd) syncInd.style.display = 'none'; if (statusText) statusText.style.display = 'none';
             let parsed = parseActivityData(ev); let dTagValue = ""; ev.tags.forEach(t => { if (t[0] === "d") dTagValue = t[1]; });

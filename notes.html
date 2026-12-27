@@ -49,7 +49,7 @@
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261225b"></script>
+    <script src="/assets/nostr-note.js?v=20261227b"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -74,14 +74,16 @@
     <script src="/assets/nostr-article.js?v=20261225b"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261225b"></script>
-    <script src="/assets/nostr-sets.js?v=20261225c"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261225b"></script>
+    <script src="/assets/nostr-session.js?v=20261227a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261116a"></script>
+    <script src="/assets/nostr-login.js?v=20261227a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
     <script src="/assets/nostr-relay.js?v=20261225b"></script>
     <script src="/assets/nostr-outbox.js?v=20261225c"></script>
@@ -559,6 +561,7 @@
                 if (window.NostrCount && window.NostrCount.handleMessage(data)) return;
                 if (data[0] === "EVENT" && data[2]) {
                     let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                    if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) { let muted = NostrMute.session.absorb(ev, currentUserPubkey); if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['reply-']); return; }
                     if (isExpiredEvent(ev)) return;
                     if (window.NostrNote && window.NostrNote.shouldHideNote(ev)) return;
                     if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
@@ -593,6 +596,7 @@
                         socket.send(JSON.stringify(["REQ", "my-av-notes", { "kinds": [0], "authors": [currentUserPubkey], "limit": 1 }]));
                         socket.send(JSON.stringify(["REQ", "my-bookmarks-" + Math.random().toString(36).substring(2,8), { "kinds": [10003, 30003], "authors": [currentUserPubkey] }]));
                         socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }]));
+                        socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }]));
                     }
                 };
                 socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); };
@@ -669,6 +673,7 @@
         }
 
         function renderReply(ev) {
+            if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
             if (window.NostrNote) {
                 // Machine / empty notes are not drawn.
                 if (window.NostrNote.shouldHideNote(ev)) return;

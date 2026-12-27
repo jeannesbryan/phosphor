@@ -44,7 +44,7 @@
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261225b"></script>
+    <script src="/assets/nostr-note.js?v=20261227b"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -64,14 +64,16 @@
     <script src="/assets/nostr-auth.js?v=20261225b"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261225b"></script>
-    <script src="/assets/nostr-sets.js?v=20261225c"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261225b"></script>
+    <script src="/assets/nostr-session.js?v=20261227a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261116a"></script>
+    <script src="/assets/nostr-login.js?v=20261227a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Reach posts older than the newest 100. -->
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
@@ -111,6 +113,7 @@
                 <div style="min-width: 0; flex: 1;">
                     <h2 id="profileName" class="m-0 text-break">User Name</h2>
                     <div class="text-muted fs-small mt-1 text-break" id="profileHandle">@handle</div>
+                    <div class="fs-small mt-1 text-break hidden" id="profileStatus"></div>
                     <div class="fs-small mt-1 opacity-50 text-break" id="profilePubkeyDisplay">Loading pubkey...</div>
                 </div>
             </div>
@@ -142,6 +145,20 @@
                     <button id="followBtn" class="t-btn t-btn-sm hidden" onclick="toggleFollow()">[FOLLOW]</button>
                 </div>
             </div>
+        </div>
+
+        <div id="statusEditor" class="hidden mb-3 border-dashed p-2">
+            <div class="fs-small text-muted mb-2">> USER_STATUS (NIP-38)</div>
+            <div class="d-flex gap-2 flex-wrap">
+                <input type="text" id="statusInput" class="t-input" placeholder="What are you doing?" style="margin-bottom:0; flex:1;">
+                <button class="t-btn t-btn-sm" onclick="publishStatus()">[SET]</button>
+                <button class="t-btn t-btn-sm ghost" onclick="clearStatus()">[CLEAR]</button>
+            </div>
+        </div>
+
+        <div id="pinnedSection" class="hidden mb-4">
+            <div class="font-bold opacity-75 mb-3">> PINNED</div>
+            <section id="pinnedFeed"></section>
         </div>
 
         <div class="font-bold opacity-75 mb-3">> USER_FEEDS</div>
@@ -267,6 +284,17 @@
         <div class="t-modal-content">
             <div class="t-card-header">> MUTED_LIST (<span id="modalMutedCount">0</span>)</div>
             <div class="scrollable-list border-dashed p-2 mb-3 bg-surface" id="mutedListContainer"><p class="text-muted">Loading muted data...</p></div>
+            <div id="muteWordEditor" class="hidden mb-3">
+                <div class="fs-small text-muted mb-2">> MUTE_WORDS_AND_HASHTAGS</div>
+                <div class="d-flex gap-2 flex-wrap mb-2">
+                    <input type="text" id="muteWordInput" class="t-input" placeholder="word or phrase" style="margin-bottom:0; flex:1;">
+                    <button class="t-btn t-btn-sm" onclick="addMuteEntry('word')">[MUTE WORD]</button>
+                </div>
+                <div class="d-flex gap-2 flex-wrap">
+                    <input type="text" id="muteTagInput" class="t-input" placeholder="hashtag" style="margin-bottom:0; flex:1;">
+                    <button class="t-btn t-btn-sm" onclick="addMuteEntry('t')">[MUTE TAG]</button>
+                </div>
+            </div>
             <div class="text-right"><button class="t-btn danger" onclick="closeMutedModal()">[CLOSE]</button></div>
         </div>
     </div>
@@ -448,6 +476,7 @@
         let currentDisplayLimit = 10; let debounceTimer = null;
         let targetFollowingPubkeys = []; let targetFollowersPubkeys = []; let targetMutedPubkeys = [];
         let myFollowingPubkeys = []; let myMutedPubkeys = []; let myMuteEvent = null; let myContactEvent = null;
+        let targetPinEvent = null; let pinnedIds = []; let pinnedEvents = {}; let profileStatusEvents = {};
         let followingProfilesCache = {}; let metricsCache = {}; let pendingMetricsIds = new Set(); let metricsTimeout = null;
 
         /* This page fills name/avatar/handle WHILE DRAWING a card (not through a
@@ -673,12 +702,100 @@
             modalFollowersCount.textContent = targetFollowersPubkeys.length; if (targetFollowersPubkeys.length === 0) { followersListContainer.innerHTML = '<p class="text-muted">No followers data found.</p>'; return; }
             let html = ""; targetFollowersPubkeys.forEach(pk => { let info = followingProfilesCache[pk] || { name: `Node_${pk.substring(0,6)}`, handle: `@${pk.substring(0,8)}` }; html += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><a href="profile.html?pubkey=${pk}" class="font-bold text-success" style="text-decoration:none;">${escapeHtml(info.name)}</a><span class="text-muted">${escapeHtml(info.handle)}</span></div>`; }); followersListContainer.innerHTML = html;
         }
+        function renderProfileStatus() {
+            let box = document.getElementById('profileStatus');
+            if (!box || !window.NostrNote) return;
+            let bits = [];
+            ['general', 'music'].forEach(type => {
+                let parsed = NostrNote.parseStatus(profileStatusEvents[type]);
+                if (parsed && !parsed.cleared) bits.push((type === 'music' ? '♪ ' : '') + parsed.content);
+            });
+            if (!bits.length) { box.classList.add('hidden'); box.textContent = ''; return; }
+            box.textContent = bits.join(' · ');
+            box.classList.remove('hidden');
+            let input = document.getElementById('statusInput');
+            let general = NostrNote.parseStatus(profileStatusEvents.general);
+            if (input && general && !general.cleared) input.value = general.content;
+        }
+        async function publishStatus(clear) {
+            if (!currentUserPubkey || !window.nostr) return alert('> ERROR: Not logged in!');
+            let input = document.getElementById('statusInput');
+            let content = clear ? '' : ((input && input.value) ? input.value.trim() : '');
+            let rawEvent = { kind: 30315, created_at: Math.floor(Date.now() / 1000), tags: [['d', 'general']], content: content, pubkey: currentUserPubkey };
+            try {
+                let signed = await window.nostr.signEvent(rawEvent);
+                activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signed])); });
+                profileStatusEvents.general = signed;
+                renderProfileStatus();
+            } catch (e) { alert('> ERROR: Failed to publish status.'); }
+        }
+        function clearStatus() { publishStatus(true); }
+        function renderPinnedFeed() {
+            let section = document.getElementById('pinnedSection');
+            let feed = document.getElementById('pinnedFeed');
+            if (!section || !feed) return;
+            let items = pinnedIds.map(id => pinnedEvents[id]).filter(Boolean);
+            if (!items.length) { section.classList.add('hidden'); feed.innerHTML = ''; return; }
+            section.classList.remove('hidden');
+            feed.innerHTML = items.map(ev => {
+                let text = window.NostrNote ? NostrNote.renderContentText(ev.content, ev) : escapeHtml(ev.content);
+                let href = ev.kind === 30023 ? ('notes.html?id=' + ev.id) : ('thread.html?id=' + ev.id);
+                return `<div class="border-dashed p-2 mb-2"><a href="${href}" class="text-success" style="text-decoration:none;">[PINNED]</a> ${text}</div>`;
+            }).join('');
+        }
+        async function togglePin(eventId) {
+            if (!currentUserPubkey || !window.nostr || !isMyProfile) return alert('> ERROR: Only your own profile can pin notes.');
+            if (!NostrSets.gate.ready('pins')) return alert('> WAIT: Your pin list is still loading from the relays.');
+            let next = NostrSets.editList(targetPinEvent, { kind: 10001, tag: 'e', value: eventId });
+            let rawEvent = { kind: 10001, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
+            try {
+                let signed = await window.nostr.signEvent(rawEvent);
+                targetPinEvent = signed;
+                pinnedIds = NostrSets.pinnedIds(signed);
+                activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signed])); });
+                renderPinnedFeed();
+                renderChronologicalFeed();
+            } catch (e) { alert('> ERROR: Failed to update pin list.'); }
+        }
+
         function openMutedModal() { renderMutedListUI(); mutedModal.style.display = 'flex'; }
         function closeMutedModal() { mutedModal.style.display = 'none'; }
         function renderMutedListUI() {
-            modalMutedCount.textContent = targetMutedPubkeys.length; if (targetMutedPubkeys.length === 0) { mutedListContainer.innerHTML = '<p class="text-muted">No muted users found.</p>'; return; }
-            let html = ""; targetMutedPubkeys.forEach(pk => { let info = followingProfilesCache[pk] || { name: `Node_${pk.substring(0,6)}`, handle: `@${pk.substring(0,8)}` }; html += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><a href="profile.html?pubkey=${pk}" class="font-bold text-success" style="text-decoration:none;">${escapeHtml(info.name)}</a><span class="text-muted">${escapeHtml(info.handle)}</span></div>`; }); mutedListContainer.innerHTML = html;
+            let editor = document.getElementById('muteWordEditor');
+            if (editor) editor.classList.toggle('hidden', !isMyProfile);
+            let state = (isMyProfile && window.NostrMute) ? NostrMute.parse(myMuteEvent) : { pubkeys: targetMutedPubkeys, words: [], hashtags: [] };
+            let count = state.pubkeys.length + state.words.length + state.hashtags.length;
+            modalMutedCount.textContent = count;
+            if (count === 0) { mutedListContainer.innerHTML = '<p class="text-muted">No muted users found.</p>'; return; }
+            let html = "";
+            state.pubkeys.forEach(pk => { let info = followingProfilesCache[pk] || { name: `Node_${pk.substring(0,6)}`, handle: `@${pk.substring(0,8)}` }; html += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><a href="profile.html?pubkey=${pk}" class="font-bold text-success" style="text-decoration:none;">${escapeHtml(info.name)}</a><span class="text-muted">${escapeHtml(info.handle)}</span></div>`; });
+            state.words.forEach(word => { html += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><span>word: ${escapeHtml(word)}</span>${isMyProfile ? `<button class="t-btn t-btn-sm ghost" onclick="removeMuteEntry('word','${escapeHtml(word)}')">[UNMUTE]</button>` : ''}</div>`; });
+            state.hashtags.forEach(tag => { html += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><span>#${escapeHtml(tag)}</span>${isMyProfile ? `<button class="t-btn t-btn-sm ghost" onclick="removeMuteEntry('t','${escapeHtml(tag)}')">[UNMUTE]</button>` : ''}</div>`; });
+            mutedListContainer.innerHTML = html;
         }
+        async function editMuteTag(tag, value, add) {
+            if (!currentUserPubkey || !window.nostr) return alert('> ERROR: Not logged in!');
+            if (!NostrSets.gate.ready('mutes')) return alert('> WAIT: Your mute list is still loading from the relays.');
+            let next = NostrSets.editList(myMuteEvent, { kind: 10000, tag: tag, value: value, add: add });
+            let rawEvent = { kind: 10000, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
+            try {
+                let signedEvent = await window.nostr.signEvent(rawEvent);
+                myMuteEvent = signedEvent;
+                myMutedPubkeys = next.tags.filter(t => t[0] === 'p').map(t => t[1]);
+                if (window.NostrMute) NostrMute.session.absorb(signedEvent, currentUserPubkey);
+                activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); });
+                renderMutedListUI();
+            } catch (e) { alert('> ERROR: Failed to update mute list.'); }
+        }
+        function addMuteEntry(tag) {
+            let input = document.getElementById(tag === 'word' ? 'muteWordInput' : 'muteTagInput');
+            let value = input && input.value ? input.value.trim().toLowerCase().replace(/^#/, '') : '';
+            if (!value) return;
+            if (tag === 't' && !/^[a-z0-9_]+$/.test(value)) return alert('> ERROR: Hashtag must be letters, numbers or underscore.');
+            editMuteTag(tag, value, true);
+            if (input) input.value = '';
+        }
+        function removeMuteEntry(tag, value) { editMuteTag(tag, value, false); }
 
         function initMetrics(id) { if (!metricsCache[id]) metricsCache[id] = { replies: 0, reposts: 0, likes: 0, zapSats: 0, processed: new Set() }; }
         function updateMetricsUI(id) { let m = metricsCache[id]; if (!m) return; let er = document.getElementById(`metric-replies-${id}`); let et = document.getElementById(`metric-reposts-${id}`); let el = document.getElementById(`metric-likes-${id}`); let ez = document.getElementById(`metric-zaps-${id}`); if(er) er.textContent = m.replies; if(et) et.textContent = m.reposts; if(el) el.textContent = m.likes; if(ez) ez.textContent = m.zapSats; if (window.NostrLike) window.NostrLike.applyState(id); }
@@ -736,7 +853,7 @@
             let isMuted = myMutedPubkeys.includes(targetPubkey);
             let next = NostrSets.editList(myMuteEvent, { kind: 10000, tag: 'p', value: targetPubkey, add: !isMuted });
             let rawEvent = { kind: 10000, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
-            try { let signedEvent = await window.nostr.signEvent(rawEvent); myMuteEvent = signedEvent; myMutedPubkeys = next.tags.filter(t => t[0] === 'p').map(t => t[1]); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; if (myMutedPubkeys.includes(targetPubkey)) { muteBtn.classList.remove('danger'); } else { muteBtn.classList.add('danger'); } alert(`> SUCCESS: Mute list network metadata updated!`); } catch(e) { muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; }
+            try { let signedEvent = await window.nostr.signEvent(rawEvent); myMuteEvent = signedEvent; myMutedPubkeys = next.tags.filter(t => t[0] === 'p').map(t => t[1]); if (window.NostrMute) NostrMute.session.absorb(signedEvent, currentUserPubkey); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; if (myMutedPubkeys.includes(targetPubkey)) { muteBtn.classList.remove('danger'); } else { muteBtn.classList.add('danger'); } alert(`> SUCCESS: Mute list network metadata updated!`); } catch(e) { muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; }
         }
 
         // ---------- NIP-57 Zap pipeline (profile-level pilot) ----------
@@ -782,6 +899,8 @@
         async function initProfile() {
             if (!targetPubkey) { targetPubkey = currentUserPubkey; }
             isMyProfile = (targetPubkey === currentUserPubkey); updateAuthState();
+            let statusEditor = document.getElementById('statusEditor');
+            if (statusEditor) statusEditor.classList.toggle('hidden', !(isMyProfile && currentUserPubkey));
             if (!targetPubkey) { relayStatusBtn.textContent = '[ RELAYS: DISCONNECTED ]'; profilePubkeyDisplay.textContent = 'Data not found.'; return; }
             profilePubkeyDisplay.textContent = targetPubkey; profileAvatarBox.innerHTML = `[${targetPubkey.substring(0,4).toUpperCase()}]`; connectMultiRelays(); initLikeModule();
         }
@@ -882,6 +1001,8 @@
             socket.send(JSON.stringify(["REQ", "prof-" + Math.random(), { "kinds": [0], "authors": [targetPubkey], "limit": 1 }]));
             socket.send(JSON.stringify(["REQ", "target-contacts-" + Math.random(), { "kinds": [3], "authors": [targetPubkey], "limit": 1 }]));
             socket.send(JSON.stringify(["REQ", "target-mute-" + Math.random(), { "kinds": [10000], "authors": [targetPubkey], "limit": 1 }]));
+            socket.send(JSON.stringify(["REQ", "target-pins-" + Math.random(), { "kinds": [10001], "authors": [targetPubkey], "limit": 1 }]));
+            socket.send(JSON.stringify(["REQ", "target-status-" + Math.random(), { "kinds": [30315], "authors": [targetPubkey] }]));
             socket.send(JSON.stringify(["REQ", "target-relays-" + Math.random(), { "kinds": [10002], "authors": [targetPubkey], "limit": 1 }]));
             lastFeedFilter = { "kinds": [1, 6, 16, 20, 21, 22, 34235, 34236, 1301, 30023], "authors": [targetPubkey] };
             socket.send(JSON.stringify(["REQ", "posts-" + Math.random(), Object.assign({}, lastFeedFilter, { "limit": 100 })]));
@@ -903,6 +1024,27 @@
                         });
                     }
 
+                    if (ev.kind === 10001 && ev.pubkey === targetPubkey) {
+                        if (!targetPinEvent || NostrSets.isNewer(ev, targetPinEvent)) {
+                            targetPinEvent = ev;
+                            pinnedIds = NostrSets.pinnedIds(ev);
+                            if (pinnedIds.length) {
+                                activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["REQ", "pinned-notes-" + Math.random(), { "ids": pinnedIds }])); });
+                            }
+                            renderPinnedFeed();
+                        }
+                    }
+                    if (ev.kind === 30315 && ev.pubkey === targetPubkey && window.NostrNote) {
+                        let parsed = NostrNote.parseStatus(ev);
+                        let type = parsed ? parsed.type : ((ev.tags.find(t => t[0] === 'd') || [])[1] || 'general');
+                        profileStatusEvents[type] = NostrNote.newerStatus(ev, profileStatusEvents[type]);
+                        renderProfileStatus();
+                    }
+                    if ((ev.kind === 1 || ev.kind === 30023) && pinnedIds.includes(ev.id)) {
+                        pinnedEvents[ev.id] = ev;
+                        renderPinnedFeed();
+                    }
+
                     if (ev.kind === 10000) {
                         if (ev.pubkey === targetPubkey) {
                             targetMutedPubkeys = []; ev.tags.forEach(t => { if (t[0] === 'p' && window.NostrGuard && NostrGuard.isHex64(t[1]) && !targetMutedPubkeys.includes(t[1])) targetMutedPubkeys.push(t[1]); }); mutedCountText.textContent = targetMutedPubkeys.length;
@@ -911,7 +1053,9 @@
                         if (currentUserPubkey && ev.pubkey === currentUserPubkey) {
                             if (NostrSets.isNewer(ev, myMuteEvent)) {
                                 myMuteEvent = ev; myMutedPubkeys = []; ev.tags.forEach(t => { if (t[0] === 'p') myMutedPubkeys.push(t[1]); });
+                                if (window.NostrMute) NostrMute.session.absorb(ev, currentUserPubkey);
                                 if (muteBtn && !isMyProfile) { muteBtn.textContent = myMutedPubkeys.includes(targetPubkey) ? '[UNMUTE]' : '[MUTE]'; if (myMutedPubkeys.includes(targetPubkey)) muteBtn.classList.remove('danger'); else muteBtn.classList.add('danger'); }
+                                if (typeof renderChronologicalFeed === 'function') renderChronologicalFeed();
                             }
                         }
                     }
@@ -950,7 +1094,7 @@
                     if (ev.kind === 0) {
                         try {
                             let profileData = JSON.parse(ev.content); if (isMyProfile) myRawProfileData = ev.content;
-                            if (profileData.name || profileData.display_name) { profileNameTxt = profileData.display_name || profileData.name; profileName.textContent = profileNameTxt; }
+                            if (profileData.name || profileData.display_name) { profileNameTxt = profileData.display_name || profileData.name; if (window.NostrNote) profileName.innerHTML = NostrNote.emojifyHtml(escapeHtml(profileNameTxt), ev); else profileName.textContent = profileNameTxt; }
                             let nip05Local = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[0] : ''; let rawNameStr = profileData.name || profileData.display_name || targetPubkey.substring(0, 8); profileHandleTxt = nip05Local ? `@${nip05Local.toLowerCase()}` : `@${rawNameStr.toLowerCase().replace(/\s+/g, '')}`; let domainPart = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[1] : '';
                             profileHandle.textContent = domainPart ? `${profileHandleTxt} ${escapeHtml(domainPart)}` : profileHandleTxt;
                             if (window.NostrNip05) window.NostrNip05.applyTo(profileHandle, profileData.nip05, targetPubkey);
@@ -958,6 +1102,7 @@
                             if (profileData.about && profileData.about.trim() !== "") {
                                 let bioText = escapeHtml(profileData.about);
                                 bioText = window.NostrNote ? window.NostrNote.linkifyNostrUris(bioText, null) : bioText;
+                                if (window.NostrNote) bioText = NostrNote.emojifyHtml(bioText, ev);
                                 profileBio.innerHTML = bioText; profileBio.classList.remove('hidden');
                             } else { profileBio.classList.add('hidden'); }
 
@@ -1074,6 +1219,7 @@
             let itemsToRender = userEventsList.slice(0, currentDisplayLimit);
 
             itemsToRender.forEach(ev => {
+                if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
                 initMetrics(ev.id); requestMetrics(ev.id);
                 let isRepost = (ev.kind === 6 || ev.kind === 16); let targetEv = ev; let repostHeader = "";
                 if (isRepost) {
@@ -1312,6 +1458,7 @@
                                 <button class="t-feed-btn text-success" title="View Raw Data" onclick="openRawModal('${targetEv.id}')">[raw]</button>
                                 <button class="t-feed-btn text-success" title="Copy Link" onclick="copyThreadLink('${targetEv.id}')">[link]</button>
                                 <button class="t-feed-btn text-success edit-btn edit-btn-${targetEv.pubkey} ${editBtnVisibility}" title="Edit Note" onclick="openEditModal('${targetEv.id}')">[edit]</button>
+                                ${isMyProfile ? `<button class="t-feed-btn text-success" title="Pin on profile" onclick="togglePin('${targetEv.id}')">${pinnedIds.includes(targetEv.id) ? '[unpin]' : '[pin]'}</button>` : ''}
                             </div>
                             <div class="text-right fs-small text-muted mt-2">> ${isJsonPayload ? 'telemetry_data' : 'text_note'} / via ${escapeHtml(clientName)}</div>
                         </div>

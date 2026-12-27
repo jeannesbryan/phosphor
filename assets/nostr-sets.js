@@ -25,6 +25,8 @@
 
     var KIND_BOOKMARKS = 10003;
     var KIND_BOOKMARK_SET = 30003;
+    var KIND_PINS = 10001;
+    var KIND_MUTE = 10000;
     var DEFAULT_SET = 'bookmark';
     var HEX64 = /^[0-9a-f]{64}$/;
 
@@ -85,6 +87,12 @@
             if (Array.isArray(t) && t[0] === 'e' && typeof t[1] === 'string' && t[1]) out.push(t[1]);
         }
         return out;
+    }
+
+    /* NIP-51 pin list: kind 10001, `e` tags of the notes shown on a profile. */
+    function pinnedIds(ev) {
+        if (!ev || ev.kind !== KIND_PINS) return [];
+        return bookmarkedIds(ev);
     }
 
     /* NIP-51 `a` tags on bookmark lists (`30023:<pubkey>:<d>`), used by long-form
@@ -315,7 +323,8 @@
     var SUB_LISTS = [
         ['my-bookmarks', ['bookmarks']], ['my-bkmrk', ['bookmarks']],
         ['my-contacts', ['contacts']], ['my-mute', ['mutes']],
-        ['my-data', ['bookmarks', 'contacts']]
+        ['my-pins', ['pins']], ['target-pins', ['pins']],
+        ['my-data', ['bookmarks', 'contacts', 'mutes']]
     ];
     function createGate(opts) {
         opts = opts || {};
@@ -353,6 +362,9 @@
     var api = {
         KIND_BOOKMARKS: KIND_BOOKMARKS,
         KIND_BOOKMARK_SET: KIND_BOOKMARK_SET,
+        KIND_PINS: KIND_PINS,
+        KIND_MUTE: KIND_MUTE,
+        pinnedIds: pinnedIds,
         DEFAULT_SET: DEFAULT_SET,
         setName: setName,
         belongsTo: belongsTo,

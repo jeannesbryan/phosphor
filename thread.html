@@ -43,7 +43,7 @@
     <script src="/assets/nostr-report.js?v=20261017i"></script>
     <!-- Note structure rules: which notes are replies (NIP-10), which quote
          (NIP-18), and the GitHub link preview card. -->
-    <script src="/assets/nostr-note.js?v=20261225b"></script>
+    <script src="/assets/nostr-note.js?v=20261227b"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -63,14 +63,16 @@
     <script src="/assets/nostr-auth.js?v=20261225b"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261225b"></script>
-    <script src="/assets/nostr-sets.js?v=20261225c"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261225b"></script>
+    <script src="/assets/nostr-session.js?v=20261227a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261116a"></script>
+    <script src="/assets/nostr-login.js?v=20261227a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
     <script src="/assets/nostr-relay.js?v=20261225b"></script>
     <script src="/assets/nostr-outbox.js?v=20261225c"></script>
@@ -663,6 +665,7 @@
                 if (window.NostrCount && window.NostrCount.handleMessage(data)) return;
                 if (data[0] === "EVENT" && data[2]) {
                     let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                    if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) { let muted = NostrMute.session.absorb(ev, currentUserPubkey); if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['reply-']); return; }
                     if (isExpiredEvent(ev)) return;
                     if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
                     if (ev.kind === 10002 && outboxRouter) outboxRouter.absorb(ev, { allowLocal: ev.pubkey === currentUserPubkey });
@@ -694,7 +697,7 @@
                     relayPool.markOnline(url);
                     socket.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
                     socket.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }]));
-                    if (currentUserPubkey) { socket.send(JSON.stringify(["REQ", "my-bookmarks-" + Math.random(), { "kinds": [10003, 30003], "authors": [currentUserPubkey] }])); socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }])); }
+                    if (currentUserPubkey) { socket.send(JSON.stringify(["REQ", "my-bookmarks-" + Math.random(), { "kinds": [10003, 30003], "authors": [currentUserPubkey] }])); socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }])); socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }])); }
                 };
                 socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); };
                 socket.onmessage = function(event) { handleThreadRelayMessage(event); };
@@ -850,6 +853,7 @@
         }
 
         function renderReply(ev) {
+            if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
             if (window.NostrNote) {
                 // Machine / empty notes are not drawn.
                 if (window.NostrNote.shouldHideNote(ev)) return;

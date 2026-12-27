@@ -282,6 +282,12 @@ for (const p of ['index.html', 'profile.html', 'thread.html', 'notes.html', 'boo
         /myFollowing\.clear\(\); next\.forEach\(pk => myFollowing\.add\(pk\)\)/.test(idx));
 }
 
+{
+    const pin = { kind: 10001, pubkey: 'p', created_at: 1, tags: [['e', 'a'.repeat(64)], ['e', 'b'.repeat(64)], ['p', 'x']], content: '' };
+    eq('pin list ids come from e tags', sets.pinnedIds(pin), ['a'.repeat(64), 'b'.repeat(64)]);
+    eq('a non-pin event yields no pins', sets.pinnedIds({ kind: 1, tags: [['e', 'a'.repeat(64)]] }), []);
+}
+
 console.log(out.join('\n'));
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

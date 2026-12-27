@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Phosphor - Hashtag</title>
+    <meta name="description" content="Phosphor - Notes and articles for a Nostr hashtag.">
+    <meta property="og:title" content="Phosphor Nostr Client">
+    <meta property="og:description" content="A lightweight, terminal-themed client for the Nostr network.">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Phosphor">
+    <meta property="og:image" content="https://phosphor-nostr.pages.dev/og-image.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Phosphor Nostr Client">
+    <meta name="twitter:description" content="A lightweight, terminal-themed client for the Nostr network.">
+    <meta name="twitter:image" content="https://phosphor-nostr.pages.dev/og-image.png">
+
+    <link rel="stylesheet" href="/assets/terminal.css">
+    <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/assets/favicon-16x16.png">
+    <link rel="manifest" href="/assets/site.webmanifest">
+    <style>
+        .hidden { display: none !important; }
+        .nostr-embed-link { display: inline-block; background: rgba(0,255,65,0.1); border: 1px dashed var(--t-green); padding: 2px 6px; margin: 2px 0; font-size: 0.85em; text-decoration: none !important; color: inherit; word-break: break-all; }
+        .nostr-embed-link:hover { background: var(--t-green); color: var(--bg-base); }
+    </style>
+    <script src="/assets/nostr-embed.js?v=20261225b"></script>
+    <script src="/assets/nostr-imeta.js?v=20261017i"></script>
+    <script src="/assets/nostr-media-event.js?v=20261225b"></script>
+    <script src="/assets/nostr-note.js?v=20261227b"></script>
+    <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
+    <script src="/assets/nostr-profile.js?v=20261225b"></script>
+    <script src="/assets/nostr-nip27.js?v=20261116a"></script>
+    <script src="/assets/nostr-auth.js?v=20261225b"></script>
+    <script src="/assets/nostr-guard.js?v=20261225b"></script>
+    <script src="/assets/nostr-sets.js?v=20261227a"></script>
+    <script src="/assets/nostr-util.js?v=20261116a"></script>
+    <script src="/assets/nostr-session.js?v=20261227a"></script>
+    <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
+    <script src="/assets/nostr-login.js?v=20261227a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-mute.js?v=20261227a"></script>
+    <script src="/assets/nostr-relay.js?v=20261225b"></script>
+    <script src="/assets/nostr-paginate.js?v=20261225c"></script>
+    <script src="/assets/nostr-card.js?v=20261116a"></script>
+    <script src="/assets/form-utils.js?v=20261017i"></script>
+</head>
+<body class="t-crt">
+    <div class="t-container">
+        <header class="mb-4">
+            <div class="d-flex justify-content-between align-items-start mb-3 flex-wrap gap-3">
+                <div class="t-nav-brand font-bold" style="font-size: 1.5rem;">> PHOSPHOR</div>
+                <div class="d-flex align-items-center flex-wrap gap-3 justify-content-end">
+                    <a href="index.html" style="text-decoration:none; color:inherit;">[TIMELINE]</a>
+                    <a href="profile.html" style="text-decoration:none; color:inherit;">[PROFILE]</a>
+                    <a href="bookmark.html" id="navBookmarkBtn" class="hidden" style="text-decoration:none; color:inherit;">[BOOKMARKS]</a>
+                    <a href="notifications.html" id="navNotifBtn" class="hidden" style="text-decoration:none; color:inherit;">[NOTIFICATIONS]</a>
+                    <a href="#" id="navLoginBtn" class="hidden" style="text-decoration:none; color:inherit;">[LOGIN]</a>
+                    <a href="#" id="navUnlockBtn" class="hidden text-danger" style="text-decoration:none;">[UNLOCK SESSION]</a>
+                    <a href="#" id="logoutBtn" class="hidden" style="text-decoration:none; color:inherit;">[LOGOUT]</a>
+                </div>
+            </div>
+            <div class="d-flex justify-content-end t-border-bottom m-0" style="padding-bottom: 1.25rem;">
+                <button id="relayStatusBtn" class="t-btn t-btn-sm" style="width: max-content; margin-bottom: 0.5rem;" onclick="openRelayModal()">[RELAYS: CONNECTING...]</button>
+            </div>
+        </header>
+
+        <div class="mb-3"><a href="index.html" class="text-muted" style="text-decoration: none;">&lt;-- [ BACK TO FEED ]</a></div>
+        <div class="border-dashed p-3 mb-4 bg-surface">
+            <div class="text-muted fs-small mb-2">> HASHTAG_FEED</div>
+            <div class="font-bold fs-4 text-success" id="hashtagTitle">#...</div>
+        </div>
+        <div class="d-flex flex-column gap-3" id="feedContainer">
+            <p class="text-muted text-center">[ Waiting for relay transmission... ]</p>
+        </div>
+        <div class="text-center mt-3">
+            <button id="loadOlderBtn" class="t-btn text-success" onclick="loadOlder()">[ LOAD_OLDER_EVENTS ]</button>
+            <div id="loadOlderNote" class="fs-small opacity-50 mt-1"></div>
+        </div>
+    </div>
+
+    <div id="loginModal" class="t-modal">
+        <div class="t-modal-content" style="max-width: 450px;">
+            <div class="t-card-header">> AUTHENTICATION_PROTOCOL</div>
+            <div class="d-flex gap-2 mb-3 t-border-bottom pb-3 flex-wrap">
+                <button class="t-btn t-btn-sm" id="tabExt" onclick="switchLoginTab('ext')">[ EXTENSION ]</button>
+                <button class="t-btn t-btn-sm ghost" id="tabBunker" onclick="switchLoginTab('bunker')">[ BUNKER ]</button>
+                <button class="t-btn t-btn-sm ghost" id="tabNsec" onclick="switchLoginTab('nsec')">[ NSEC ]</button>
+                <button class="t-btn t-btn-sm ghost" id="tabNcryptsec" onclick="switchLoginTab('ncryptsec')">[ NCRYPTSEC ]</button>
+            </div>
+            <div id="viewExt"><p class="text-muted fs-small mb-3">Login using a NIP-07 browser extension.</p><button id="extLoginBtn" class="t-btn w-100">> AUTHORIZE_EXTENSION</button></div>
+            <div id="viewBunker" class="hidden"><p class="text-muted fs-small mb-3">Login using NIP-46 Remote Signer.</p><input type="text" id="bunkerInput" class="t-input" placeholder="bunker://..."><button id="bunkerLoginBtn" class="t-btn w-100 mt-3">> CONNECT_BUNKER</button></div>
+            <div id="viewNsec" class="hidden"><p class="text-muted fs-small mb-3">Login using a raw private key.</p><input type="password" id="nsecInput" class="t-input mb-2" placeholder="nsec1... or hex"><input type="password" id="nsecPassword" class="t-input" placeholder="Enter password to encrypt"><button id="nsecLoginBtn" class="t-btn w-100 mt-3">> ENCRYPT & LOGIN</button></div>
+            <div id="viewNcryptsec" class="hidden"><p class="text-muted fs-small mb-3">Login using an encrypted private key (NIP-49).</p><input type="text" id="ncryptsecInput" class="t-input mb-2" placeholder="ncryptsec1..."><input type="password" id="ncryptsecPassword" class="t-input" placeholder="Enter decryption password"><button id="ncryptsecLoginBtn" class="t-btn w-100 mt-3">> DECRYPT & LOGIN</button></div>
+            <div class="text-right mt-4"><button class="t-btn danger" onclick="document.getElementById('loginModal').style.display='none'">[CANCEL]</button></div>
+        </div>
+    </div>
+    <div id="unlockModal" class="t-modal"><div class="t-modal-content border-success" style="max-width: 400px;"><div class="t-card-header text-success">> SESSION_LOCKED</div><p class="text-muted fs-small mb-3">Your encrypted session is detected. Enter your password to unlock.</p><input type="password" id="unlockPassword" class="t-input" placeholder="Enter password..."><div class="d-flex justify-content-between align-items-center mt-3 flex-wrap gap-3"><button class="t-btn ghost t-btn-sm" onclick="document.getElementById('unlockModal').style.display='none'">[CANCEL]</button><div class="d-flex gap-2 flex-wrap"><button class="t-btn danger t-btn-sm" onclick="logoutFully()">[ LOGOUT ]</button><button id="unlockBtn" class="t-btn t-btn-sm">> DECRYPT</button></div></div></div></div>
+    <div id="relayModal" class="t-modal"><div class="t-modal-content"><div class="t-card-header">> SYSTEM_RELAY_STATUS</div><div id="relayListContainer" class="mb-3"><p class="text-muted">Checking network connections...</p></div><div class="text-right"><button class="t-btn danger" onclick="closeRelayModal()">[CLOSE]</button></div></div></div>
+
+    <script>
+        let RELAYS = [];
+        let currentUserPubkey = localStorage.getItem('phosphor_pubkey') || null;
+        let profileCache = {};
+        let eventsCache = {};
+        let activeSockets = [];
+        let relayStatusMap = {};
+        let relayPool = null;
+        let lastFeedFilter = null;
+        const rawTag = (new URLSearchParams(window.location.search).get('t') || '').trim().replace(/^#/, '');
+        const hashtag = /^[A-Za-z0-9_]+$/.test(rawTag) ? rawTag.toLowerCase() : '';
+        const feedContainer = document.getElementById('feedContainer');
+        const relayStatusBtn = document.getElementById('relayStatusBtn');
+        const navLoginBtn = document.getElementById('navLoginBtn');
+        const navUnlockBtn = document.getElementById('navUnlockBtn');
+        const navBookmarkBtn = document.getElementById('navBookmarkBtn');
+        const navNotifBtn = document.getElementById('navNotifBtn');
+        const logoutBtn = document.getElementById('logoutBtn');
+
+        function escapeHtml(str) { return window.NostrUtil ? NostrUtil.escapeHtml(str) : String(str || ''); }
+        function timeAgo(ts) { return window.NostrUtil ? NostrUtil.timeAgo(ts) : ''; }
+        function openRelayModal() { document.getElementById('relayModal').style.display = 'flex'; }
+        function closeRelayModal() { document.getElementById('relayModal').style.display = 'none'; }
+
+        function setupLocalNostrMock(pubkeyHex, secretKeyBytes, nostrTools) {
+            return window.NostrSession.installLocalSigner(pubkeyHex, secretKeyBytes, nostrTools);
+        }
+        async function checkLocalSessions() {
+            if (!window.NostrSession) return;
+            let result = await window.NostrSession.restoreLocalSession({
+                read: (k) => (k === 'phosphor_privkey_temp' ? sessionStorage.getItem(k) : localStorage.getItem(k)),
+                pubkey: currentUserPubkey,
+                hasExtensionSigner: !!window.nostr,
+                log: (e) => console.error('Failed to restore local session', e)
+            });
+            if (result && result.action === 'clear-pubkey') {
+                currentUserPubkey = null;
+                localStorage.removeItem('phosphor_pubkey');
+            }
+        }
+        function switchLoginTab(tab) {
+            return window.NostrSession ? window.NostrSession.switchLoginTab(tab) : false;
+        }
+        function logoutFully() {
+            if (window.NostrSession) {
+                window.NostrSession.clearSession(localStorage, sessionStorage, [], function () { location.reload(); });
+                return;
+            }
+            localStorage.removeItem('phosphor_pubkey'); localStorage.removeItem('phosphor_privkey'); localStorage.removeItem('phosphor_ncryptsec'); localStorage.removeItem('phosphor_bunker_uri'); sessionStorage.removeItem('phosphor_privkey_temp'); location.reload();
+        }
+        function updateAuthState() {
+            if (!window.NostrAuthState) return;
+            window.NostrAuthState.refresh({
+                document: document,
+                read: (k) => (k === 'phosphor_privkey_temp' ? sessionStorage.getItem(k) : localStorage.getItem(k)),
+                pubkey: currentUserPubkey
+            });
+        }
+
+        navLoginBtn.addEventListener('click', (e) => { e.preventDefault(); document.getElementById('loginModal').style.display = 'flex'; });
+        navUnlockBtn.addEventListener('click', (e) => { e.preventDefault(); document.getElementById('unlockModal').style.display = 'flex'; });
+        logoutBtn.addEventListener('click', function (e) { e.preventDefault(); logoutFully(); });
+        window.NostrLogin.wireLoginUI({
+            document: document,
+            storage: localStorage,
+            session: sessionStorage,
+            setPubkey: (pk) => { currentUserPubkey = pk; },
+            installSigner: setupLocalNostrMock,
+            getExtension: () => window.nostr,
+            onSuccess: () => { updateAuthState(); }
+        });
+
+        function pageFor(ev) {
+            if (ev.kind === 30023) {
+                let d = (ev.tags.find(t => t[0] === 'd') || [])[1] || '';
+                return 'notes.html?pubkey=' + encodeURIComponent(ev.pubkey) + '&d=' + encodeURIComponent(d);
+            }
+            return 'thread.html?id=' + encodeURIComponent(ev.id);
+        }
+
+        function renderEvent(ev) {
+            if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
+            if (document.getElementById('post-' + ev.id)) return;
+            if (feedContainer.querySelector('p')) feedContainer.innerHTML = '';
+            eventsCache[ev.id] = ev;
+            let info = profileCache[ev.pubkey] || { name: 'Node_' + ev.pubkey.substring(0, 4).toUpperCase(), handle: '@' + ev.pubkey.substring(0, 8) };
+            let card = document.createElement('div');
+            card.className = 't-feed-card';
+            card.id = 'post-' + ev.id;
+            card.dataset.time = ev.created_at;
+            let content = window.NostrNote ? NostrNote.renderContentText(ev.content, ev) : escapeHtml(ev.content);
+            let chips = window.NostrNote ? NostrNote.hashtagChips(ev) : '';
+            card.innerHTML = `
+                <div class="t-feed-main">
+                    <div class="t-feed-header">
+                        <a href="profile.html?pubkey=${ev.pubkey}" class="t-feed-author text-success font-bold">${escapeHtml(info.name)}</a>
+                        <span class="t-feed-meta">${escapeHtml(info.handle)} · ${escapeHtml(timeAgo(ev.created_at))}</span>
+                    </div>
+                    <div class="t-feed-content">${content}</div>
+                    ${chips}
+                    <div class="t-feed-actions mt-2">
+                        <a href="${pageFor(ev)}" class="t-feed-btn text-success">[open]</a>
+                    </div>
+                </div>`;
+            let inserted = false;
+            Array.from(feedContainer.children).forEach(child => {
+                if (!inserted && Number(child.dataset.time) < ev.created_at) {
+                    feedContainer.insertBefore(card, child);
+                    inserted = true;
+                }
+            });
+            if (!inserted) feedContainer.appendChild(card);
+            if (!profileCache[ev.pubkey]) requestProfileInfo(ev.pubkey);
+        }
+
+        async function requestProfileInfo(pubkey) {
+            if (profileCache[pubkey]) return;
+            profileCache[pubkey] = { pending: true, name: 'Node_' + pubkey.substring(0, 4).toUpperCase(), handle: '@' + pubkey.substring(0, 8) };
+            let req = JSON.stringify(["REQ", "prof-lookup-" + pubkey.substring(0, 8), { "kinds": [0], "authors": [pubkey], "limit": 1 }]);
+            activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); });
+        }
+
+        function connectRelays() {
+            relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap });
+            lastFeedFilter = { "kinds": [1, 30023], "#t": [hashtag] };
+            RELAYS.forEach(url => {
+                let socket = window.NostrRelay.connectRelay({
+                    url: url,
+                    pool: relayPool,
+                    sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
+                    onOpen: function (socket) {
+                        socket.send(JSON.stringify(["REQ", "hashtag-feed", Object.assign({}, lastFeedFilter, { limit: 40 })]));
+                        if (currentUserPubkey) socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }]));
+                    },
+                    onMessage: function (event) {
+                        try {
+                            let data = JSON.parse(event.data);
+                            if (data[0] === "EOSE" && window.NostrSets) NostrSets.gate.eose(data[1], data[2]);
+                            if (data[0] === "EVENT" && data[2]) {
+                                let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                                if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) {
+                                    let muted = NostrMute.session.absorb(ev, currentUserPubkey);
+                                    if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['post-']);
+                                    return;
+                                }
+                                if (ev.kind === 0) {
+                                    try {
+                                        let meta = JSON.parse(ev.content);
+                                        profileCache[ev.pubkey] = window.NostrProfile ? NostrProfile.makeProfile(meta, ev.pubkey) : { name: meta.name || ev.pubkey.substring(0, 8), handle: '@' + ev.pubkey.substring(0, 8) };
+                                        document.querySelectorAll('#post-' + ev.id).forEach(() => {});
+                                    } catch (e) {}
+                                    return;
+                                }
+                                if (ev.kind === 1 || ev.kind === 30023) renderEvent(ev);
+                            }
+                        } catch (e) {}
+                    }
+                });
+                if (socket) activeSockets.push(socket);
+            });
+        }
+
+        function loadOlder() {
+            if (!window.NostrPaginate || !lastFeedFilter) return;
+            let held = Object.keys(eventsCache).map(id => eventsCache[id]);
+            let filter = NostrPaginate.nextFilter(lastFeedFilter, held, 40);
+            if (!filter) return;
+            let req = JSON.stringify(["REQ", "hashtag-older-" + Math.random().toString(36).slice(2), filter]);
+            activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); });
+        }
+
+        async function initHashtag() {
+            document.getElementById('hashtagTitle').textContent = hashtag ? ('#' + hashtag) : '[ INVALID_HASHTAG ]';
+            if (!hashtag) {
+                feedContainer.innerHTML = '<p class="text-muted text-center">[ Missing or invalid ?t= hashtag ]</p>';
+                return;
+            }
+            try {
+                let res = await fetch('config.json');
+                let config = await res.json();
+                let savedRelays = localStorage.getItem('phosphor_user_relays');
+                RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay');
+                if (window.NostrNote) window.NostrNote.setRelays(RELAYS);
+                await checkLocalSessions();
+                updateAuthState();
+                connectRelays();
+            } catch (e) { alert('> ERROR: Missing config.json'); }
+        }
+
+        window.addEventListener('DOMContentLoaded', initHashtag);
+    </script>
+<script>
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+        let reloadingForNewWorker = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+            if (reloadingForNewWorker) return;
+            reloadingForNewWorker = true;
+            window.location.reload();
+        });
+        window.addEventListener('load', function () {
+            navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {
+                try { reg.update(); } catch (e) {}
+            }).catch(function () {});
+        });
+    }
+</script>
+</body>
+</html>

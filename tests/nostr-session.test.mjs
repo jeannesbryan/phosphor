@@ -106,6 +106,27 @@ const loadOk = () => Promise.resolve(toolsStub);
     eq('a raw key wins over the stale-clearing branch', r.action, 'restore');
 }
 {
+    const r = await sess.restoreLocalSession({
+        read: storage({ phosphor_bunker_uri: 'bunker://' + PUB + '?relay=wss://r.example' }),
+        pubkey: PUB,
+        hasExtensionSigner: false,
+        loadTools: loadOk
+    });
+    eq('a bunker uri without a client key clears the stale pubkey', r.action, 'clear-pubkey');
+}
+{
+    const r = await sess.restoreLocalSession({
+        read: storage({
+            phosphor_bunker_uri: 'bunker://' + PUB + '?relay=wss://r.example',
+            phosphor_bunker_sk: HEX
+        }),
+        pubkey: PUB,
+        hasExtensionSigner: false,
+        restoreBunker: async () => ({ ok: true, pubkey: PUB })
+    });
+    eq('a bunker session restores through the injected connector', r.action, 'restore');
+}
+{
     // a malformed key must be reported, not half-installed
     const r = await sess.restoreLocalSession({
         read: storage({ phosphor_privkey: 'not-hex-at-all' }), pubkey: PUB, loadTools: loadOk
@@ -208,6 +229,7 @@ ok('the standard keys include the pubkey', sess.LOGOUT_KEYS.indexOf('phosphor_pu
 ok('the standard keys include the raw key', sess.LOGOUT_KEYS.indexOf('phosphor_privkey') !== -1);
 ok('the standard keys include the encrypted key', sess.LOGOUT_KEYS.indexOf('phosphor_ncryptsec') !== -1);
 ok('the standard keys include the bunker uri', sess.LOGOUT_KEYS.indexOf('phosphor_bunker_uri') !== -1);
+ok('the standard keys include the bunker client key', sess.LOGOUT_KEYS.indexOf('phosphor_bunker_sk') !== -1);
 /* Found by measurement, not by reading: this one survived a logout in the browser.
    It is not a credential, which is why nobody thought of it, and it still records
    which NIP-05 identities were checked from this browser. */

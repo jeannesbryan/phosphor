@@ -69,7 +69,7 @@
        This is the fix for bug 3: the removal list is not optional and not repeated per
        page. `keep` names the storage keys this flow legitimately keeps. */
     var LEGACY_KEY = 'phosphor_privkey';
-    var ALL_KEYS = ['phosphor_pubkey', 'phosphor_ncryptsec', 'phosphor_bunker_uri', LEGACY_KEY];
+    var ALL_KEYS = ['phosphor_pubkey', 'phosphor_ncryptsec', 'phosphor_bunker_uri', 'phosphor_bunker_sk', LEGACY_KEY];
     var SESSION_KEYS = ['phosphor_privkey_temp'];
 
     function writeSession(storage, session, opts) {
@@ -129,26 +129,39 @@
                 });
             },
 
-            /* NIP-46 bunker: the URI carries the remote signer's pubkey. */
+            /* NIP-46 bunker: connect, then ask get_public_key. The URI pubkey is
+               the remote signer and is not stored as the user identity. */
             bunker: function (input) {
                 var uri = typeof input === 'string' ? input.trim() : '';
                 if (uri.indexOf('bunker://') !== 0) {
                     return Promise.resolve(fail('> ERROR: Invalid Bunker URI format. Must start with bunker://'));
                 }
-                var pubkey;
-                try {
-                    var url = new URL(uri);
-                    pubkey = url.hostname || url.pathname.replace('//', '');
-                } catch (e) {
-                    return Promise.resolve(fail('> ERROR: Failed to parse Bunker URI.'));
-                }
-                if (!pubkey) return Promise.resolve(fail('> ERROR: Failed to parse Bunker URI.'));
-                writeSession(storage, session, {
-                    write: { 'phosphor_pubkey': pubkey, 'phosphor_bunker_uri': uri },
-                    keep: ['phosphor_pubkey', 'phosphor_bunker_uri'],
-                    dropSession: true
+                var connect = deps.connectBunker
+                    || (global.NostrBunker && typeof global.NostrBunker.login === 'function'
+                        ? function (u) { return global.NostrBunker.login(u); }
+                        : null);
+                if (!connect) return Promise.resolve(fail('> ERROR: Bunker module is not loaded.'));
+                return Promise.resolve().then(function () { return connect(uri); }).then(function (result) {
+                    if (!result || !result.ok || !result.pubkey || !result.clientSkHex) {
+                        var reason = result && result.reason;
+                        if (reason === 'scheme' || reason === 'parse' || reason === 'pubkey' || reason === 'relay') {
+                            return fail('> ERROR: Failed to parse Bunker URI.');
+                        }
+                        return fail('> ERROR: Bunker connection failed.');
+                    }
+                    writeSession(storage, session, {
+                        write: {
+                            'phosphor_pubkey': result.pubkey,
+                            'phosphor_bunker_uri': result.uri || uri,
+                            'phosphor_bunker_sk': result.clientSkHex || ''
+                        },
+                        keep: ['phosphor_pubkey', 'phosphor_bunker_uri', 'phosphor_bunker_sk'],
+                        dropSession: true
+                    });
+                    return { ok: true, pubkey: result.pubkey, message: '> BUNKER CONNECTED.' };
+                }).catch(function () {
+                    return fail('> ERROR: Bunker connection failed.');
                 });
-                return Promise.resolve({ ok: true, pubkey: pubkey, message: '> BUNKER CONNECTED.' });
             },
 
             /* A pasted secret key, encrypted with a password before it is stored. */

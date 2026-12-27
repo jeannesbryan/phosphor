@@ -139,17 +139,32 @@ function flows(over) {
     eq('and the session temp key is cleared', sess.getItem('phosphor_privkey_temp'), null);
 }
 {
-    // bunker
-    const h = flows();
+    // bunker: the URI pubkey is the remote signer. The user pubkey comes from
+    // the connect handshake, and the disposable client key is stored for restore.
+    const USER = '11'.repeat(32);
+    const h = flows({
+        connectBunker: async (uri) => ({
+            ok: true,
+            pubkey: USER,
+            uri: uri,
+            clientSkHex: '22'.repeat(32)
+        })
+    });
     const r = await h.f.bunker('bunker://' + PUB + '?relay=wss%3A%2F%2Fr.example');
     eq('a bunker uri logs in', r.ok, true);
-    eq('the pubkey comes from the uri', r.pubkey, PUB);
+    eq('the pubkey comes from get_public_key, not the uri', r.pubkey, USER);
     eq('the uri is stored', h.store.getItem('phosphor_bunker_uri').indexOf('bunker://') === 0, true);
+    eq('the client key is stored', h.store.getItem('phosphor_bunker_sk'), '22'.repeat(32));
+    eq('the remote signer pubkey is not stored as the user', h.store.getItem('phosphor_pubkey'), USER);
 }
 {
     const h = flows();
     eq('a uri without the scheme is refused', (await h.f.bunker('https://x')).ok, false);
     eq('an empty uri is refused', (await h.f.bunker('')).ok, false);
+}
+{
+    const h = flows({ connectBunker: async () => ({ ok: false, reason: 'timeout' }) });
+    eq('a bunker that never answers is refused', (await h.f.bunker('bunker://' + PUB + '?relay=wss://r.example')).ok, false);
 }
 {
     // nsec login
