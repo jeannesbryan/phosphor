@@ -85,12 +85,12 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3638 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3640 assertions
 
 node tests/nostr-guard.test.mjs         # 358 assertions
 node tests/nostr-note.test.mjs          # 254 assertions
 node tests/nostr-session.test.mjs       # 176 assertions
-node tests/nostr-profile.test.mjs       # 204 assertions
+node tests/nostr-profile.test.mjs       # 206 assertions
 node tests/nostr-media-event.test.mjs   # 157 assertions
 node tests/nostr-sets.test.mjs          # 139 assertions
 node tests/nostr-like.test.mjs          # 134 assertions

@@ -494,6 +494,13 @@ ok('index.html requests the reposter profile before rendering it',
 ok('profile.html keeps the target-pubkey guard on the kind 0 branch',
     /if \(ev\.kind === 0 && ev\.pubkey !== targetPubkey\) \{[\s\S]{0,300}profileResolver\.absorb\(ev\)/.test(pages['profile.html']));
 
+/* Kind 3 is replaceable. Taking whichever copy arrived last let a stale
+   10-follow list overwrite the current 31-follow list on the profile page. */
+ok('profile.html keeps the newest kind 3 for the following count',
+    /ev\.pubkey === targetPubkey && \(!targetContactEvent \|\| NostrSets\.isNewer\(ev, targetContactEvent\)\)/.test(pages['profile.html']));
+ok('profile.html keeps the newest kind 3 per follower',
+    /!targetFollowerEvents\[ev\.pubkey\] \|\| NostrSets\.isNewer\(ev, targetFollowerEvents\[ev\.pubkey\]\)/.test(pages['profile.html']));
+
 /* No page may still parse a profile inline on the feed socket: the seven copies
    are what let the same bug live in four places at once. Counted across all
    pages, only the two "fetch my own avatar" one-shot sockets may remain, and they

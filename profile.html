@@ -35,7 +35,7 @@
         .nostr-embed-link { display: inline-block; background: rgba(0,255,65,0.1); border: 1px dashed var(--t-green); padding: 2px 6px; margin: 2px 0; font-size: 0.85em; text-decoration: none !important; color: inherit; word-break: break-all; }
         .nostr-embed-link:hover { background: var(--t-green); color: var(--bg-base); }
         #lightboxModal img { max-width: 90%; max-height: 90%; border: 2px solid var(--t-green); }
-        .scrollable-list { max-height: 250px; overflow-y: auto; }
+        .scrollable-list { max-height: min(60vh, 520px); overflow-y: auto; }
     </style>
     <!-- YouTube links inside notes become video players. The rules live in one
          file; pages only use them. See the note in that file. -->
@@ -507,6 +507,7 @@
 
         let currentDisplayLimit = 10; let debounceTimer = null;
         let targetFollowingPubkeys = []; let targetFollowersPubkeys = []; let targetMutedPubkeys = [];
+        let targetContactEvent = null; let targetFollowerEvents = {};
         let myFollowingPubkeys = []; let myMutedPubkeys = []; let myMuteEvent = null; let myContactEvent = null;
         let targetPinEvent = null; let pinnedIds = []; let pinnedEvents = {}; let profileStatusEvents = {};
         let followingProfilesCache = {}; let metricsCache = {}; let pendingMetricsIds = new Set(); let metricsTimeout = null;
@@ -1107,8 +1108,21 @@
                     }
 
                     if (ev.kind === 3) {
-                        if (ev.tags.some(t => t[0] === "p" && t[1] === targetPubkey)) { if (!targetFollowersPubkeys.includes(ev.pubkey)) { targetFollowersPubkeys.push(ev.pubkey); followersCountText.textContent = targetFollowersPubkeys.length; requestProfileInfo(ev.pubkey); } }
-                        if (ev.pubkey === targetPubkey) { targetFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p" && window.NostrGuard && NostrGuard.isHex64(t[1]) && !targetFollowingPubkeys.includes(t[1])) targetFollowingPubkeys.push(t[1]); }); followingCountText.textContent = targetFollowingPubkeys.length; if (targetFollowingPubkeys.length > 0) targetFollowingPubkeys.forEach(pk => requestProfileInfo(pk)); }
+                        /* Kind 3 is replaceable. A stale relay can still serve an older,
+                           shorter list: measured on 2026-12-27, Jean's newest list had
+                           31 follows while relay.nostr.net still held a 10-follow copy.
+                           Last arrival used to win, so the FOLLOWING count dropped. */
+                        if (ev.pubkey !== targetPubkey) {
+                            if (!targetFollowerEvents[ev.pubkey] || NostrSets.isNewer(ev, targetFollowerEvents[ev.pubkey])) {
+                                targetFollowerEvents[ev.pubkey] = ev;
+                                let followsTarget = ev.tags.some(t => t[0] === "p" && t[1] === targetPubkey);
+                                let idx = targetFollowersPubkeys.indexOf(ev.pubkey);
+                                if (followsTarget && idx === -1) { targetFollowersPubkeys.push(ev.pubkey); requestProfileInfo(ev.pubkey); }
+                                if (!followsTarget && idx !== -1) targetFollowersPubkeys.splice(idx, 1);
+                                followersCountText.textContent = targetFollowersPubkeys.length;
+                            }
+                        }
+                        if (ev.pubkey === targetPubkey && (!targetContactEvent || NostrSets.isNewer(ev, targetContactEvent))) { targetContactEvent = ev; targetFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p" && window.NostrGuard && NostrGuard.isHex64(t[1]) && !targetFollowingPubkeys.includes(t[1])) targetFollowingPubkeys.push(t[1]); }); followingCountText.textContent = targetFollowingPubkeys.length; if (targetFollowingPubkeys.length > 0) targetFollowingPubkeys.forEach(pk => requestProfileInfo(pk)); }
                         if (ev.pubkey === currentUserPubkey && NostrSets.isNewer(ev, myContactEvent)) { myContactEvent = ev; myFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p") myFollowingPubkeys.push(t[1]); }); if (followBtn && !isMyProfile) followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; }
                     }
 
