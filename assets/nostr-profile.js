@@ -15,6 +15,14 @@
       pubkeys showed purpose-built profile indexes hold profiles the timeline
       relays do not: relay.nostr.net held all five, purplepag.es two, nostr.mom
       three.
+   3. Kind 0 is replaceable, and a profile index can keep serving an older copy
+      after the author has published a new one on their write relays. Measured
+      on 2026-12-27: purplepag.es still had Yonle's previous picture (a URL that
+      now answers 401) while relay.momostr.pink, listed on the current kind
+      10002, had the picture that loads. The first kind 0 to arrive won, the
+      IndexedDB cache then froze that stale copy, and the feed never asked the
+      author's write relays. The author's own profile page did, which is why
+      the photo appeared there and broke in the feed.
 
    This module keeps the rules in one place so every page can stop copying them.
    It never blocks rendering and never invents a name: if a profile cannot be
@@ -57,7 +65,44 @@
        part (so a name cannot be squatted by editing `name`), lowercase it, and
        show the domain next to it. handleLine goes into innerHTML on the pages,
        so it is escaped here; `name` is set via textContent and stays raw. */
-    function makeProfile(meta, pubkey) {
+    function eventCreatedAt(ev) {
+        var n = ev && typeof ev.created_at === 'number' ? ev.created_at : Number(ev && ev.created_at);
+        return isFinite(n) ? n : 0;
+    }
+
+    /* NIP-01 replaceable events: newer created_at wins; on a tie the lower id wins. */
+    function isNewerEvent(candidate, current) {
+        if (!candidate) return false;
+        if (!current) return true;
+        if (global.NostrSets && typeof global.NostrSets.isNewer === 'function' && candidate.id && current.id) {
+            return global.NostrSets.isNewer(candidate, current);
+        }
+        var a = eventCreatedAt(candidate), b = eventCreatedAt(current);
+        if (a !== b) return a > b;
+        if (candidate.id && current.id) return String(candidate.id) < String(current.id);
+        return false;
+    }
+
+    function isNewerProfile(candidate, current) {
+        if (!candidate) return false;
+        if (!current || current.pending) return true;
+        /* Old IndexedDB records have no created_at. Treat them as older than any
+           live kind 0 so a refresh can replace a frozen stale picture. */
+        if (!(Number(current.created_at) > 0) && !current.id) return true;
+        return isNewerEvent(
+            { created_at: candidate.created_at, id: candidate.id },
+            { created_at: current.created_at, id: current.id }
+        );
+    }
+
+    function rememberProfile(cache, pubkey, profile) {
+        if (!cache || !pubkey || !profile) return false;
+        if (!isNewerProfile(profile, cache[pubkey])) return false;
+        cache[pubkey] = profile;
+        return true;
+    }
+
+    function makeProfile(meta, pubkey, createdAt, eventId) {
         meta = meta || {};
         var nip05 = typeof meta.nip05 === 'string' ? meta.nip05 : '';
         var local = '', domain = '';
@@ -93,6 +138,8 @@
                profile without them silently loses the ability to be zapped. */
             lud16: meta.lud16 || null,
             lud06: meta.lud06 || null,
+            created_at: typeof createdAt === 'number' && isFinite(createdAt) ? createdAt : 0,
+            id: eventId || '',
             resolved: true
         };
     }
@@ -120,6 +167,7 @@
         var deepAttempt = opts.deepAttempt === undefined ? 2 : opts.deepAttempt;
 
         var state = {};       // pubkey -> { attempt, timers, done, deepAsked }
+        var latest = {};      // pubkey -> newest kind 0 event absorbed so far
         var sends = 0;
 
         function openSockets() {
@@ -197,6 +245,16 @@
             return true;
         }
 
+        /* Re-ask even after a profile was found. Needed when a write relay opens
+           later: the first answer may have been a stale copy from an index. */
+        function ask(pubkey) {
+            if (!pubkey) return 0;
+            if (!state[pubkey]) {
+                state[pubkey] = { attempt: 0, timers: [], done: false, deepAsked: false, gaveUp: false, revived: false };
+            }
+            return sendNow(pubkey);
+        }
+
         /* Called by the page when any socket opens: requests made before that
            socket existed are sent to it now. This is the fix for fault 1.
 
@@ -226,7 +284,9 @@
             var meta;
             try { meta = JSON.parse(ev.content); } catch (e) { return false; }
             if (!meta || typeof meta !== 'object') return false;
-            var profile = makeProfile(meta, ev.pubkey);
+            if (!isNewerEvent(ev, latest[ev.pubkey])) return false;
+            latest[ev.pubkey] = ev;
+            var profile = makeProfile(meta, ev.pubkey, eventCreatedAt(ev), ev.id || '');
             finish(ev.pubkey);
             onResolve(ev.pubkey, profile);
             return true;
@@ -235,8 +295,8 @@
         function stats() {
             var pending = [], done = [], gaveUp = [];
             for (var pk in state) {
-                if (state[pk].gaveUp) gaveUp.push(pk);
-                else if (state[pk].done) done.push(pk);
+                if (state[pk].done) done.push(pk);
+                else if (state[pk].gaveUp) gaveUp.push(pk);
                 else pending.push(pk);
             }
             return { pending: pending, done: done, gaveUp: gaveUp, sends: sends };
@@ -244,6 +304,7 @@
 
         return {
             lookup: lookup,
+            ask: ask,
             flush: flush,
             absorb: absorb,
             stats: stats,
@@ -303,8 +364,100 @@
             picture: cached.picture || null,
             lud16: cached.lud16 || null,
             lud06: cached.lud06 || null,
+            created_at: typeof cached.created_at === 'number' ? cached.created_at : 0,
+            id: cached.id || '',
             resolved: true
         };
+    }
+
+    var PROFILE_OUTBOX_CAP = 12;
+
+    /* Open the author's write relays and ask them for kind 0. Profile indexes
+       are still queried by the resolver; this is the extra hop that finds a
+       newer replaceable profile the index has not copied yet. */
+    function followAuthorProfile(pubkey, opts) {
+        opts = opts || {};
+        if (!pubkey) return false;
+        var asked = opts.asked;
+        if (asked) {
+            if (asked[pubkey]) return false;
+            asked[pubkey] = true;
+        }
+        function askAuthor() {
+            if (opts.resolver && typeof opts.resolver.ask === 'function') {
+                try { opts.resolver.ask(pubkey); } catch (e) {}
+            }
+            if (typeof opts.onRelaysReady === 'function') {
+                try { opts.onRelaysReady(pubkey); } catch (e2) {}
+            }
+        }
+        askAuthor();
+        var outbox = opts.outbox;
+        if (!outbox || typeof outbox.expandRelays !== 'function') return false;
+        var cap = typeof opts.cap === 'number' ? opts.cap : PROFILE_OUTBOX_CAP;
+        var opened = opts.opened;
+        /* expandRelays is async, and a write relay may already be open because
+           another author shares it. Asking again after it settles is what
+           actually delivers kind 0 from a relay that was not open on the first
+           ask. Measured with Yonle: momostr opened, but the first ask ran
+           before that socket existed, and the lookup had already given up. */
+        var pending = outbox.expandRelays(pubkey, {
+            direction: 'write',
+            existingUrls: opts.existingUrls || [],
+            connect: function (url) {
+                if (opened && opened.n >= cap) return null;
+                if (typeof opts.connect !== 'function') return null;
+                var sock = opts.connect(url, pubkey);
+                if (sock && opened) opened.n++;
+                return sock;
+            }
+        });
+        if (pending && typeof pending.then === 'function') pending.then(askAuthor, askAuthor);
+        return true;
+    }
+
+    function connectAuthorProfileRelay(url, opts) {
+        opts = opts || {};
+        if (!url || !global.NostrRelay || typeof global.NostrRelay.connectRelay !== 'function') return null;
+        var sock = global.NostrRelay.connectRelay({
+            url: url,
+            pool: opts.pool || null,
+            sign: opts.sign || null,
+            onAuthResult: typeof opts.onAuthResult === 'function' ? opts.onAuthResult : function () {},
+            onOpen: function (s) {
+                if (opts.resolver) {
+                    try { opts.resolver.flush(); } catch (e) {}
+                    if (opts.pubkey && typeof opts.resolver.ask === 'function') {
+                        try { opts.resolver.ask(opts.pubkey); } catch (e2) {}
+                    }
+                    if (opts.asked && typeof opts.resolver.ask === 'function') {
+                        for (var pk in opts.asked) {
+                            if (opts.asked[pk]) {
+                                try { opts.resolver.ask(pk); } catch (e3) {}
+                            }
+                        }
+                    }
+                }
+                if (typeof opts.onOpen === 'function') opts.onOpen(s);
+            },
+            onMessage: typeof opts.onMessage === 'function' ? opts.onMessage : function (event) {
+                try {
+                    var data = JSON.parse(event.data);
+                    if (!Array.isArray(data) || data[0] !== 'EVENT' || !data[2]) return;
+                    var ev = data[2];
+                    if (global.NostrGuard && typeof global.NostrGuard.isEvent === 'function' && !global.NostrGuard.isEvent(ev)) return;
+                    if (ev.kind === 0 && opts.resolver) opts.resolver.absorb(ev);
+                    if (ev.kind === 10002 && opts.outbox && typeof opts.outbox.absorb === 'function') {
+                        opts.outbox.absorb(ev, { allowLocal: false });
+                    }
+                } catch (e) { /* a bad frame must not break the page */ }
+            }
+        });
+        if (sock && opts.sockets && typeof opts.sockets.push === 'function') opts.sockets.push(sock);
+        if (sock && opts.pool && typeof opts.pool.setTotal === 'function' && opts.outbox && typeof opts.baseCount === 'number') {
+            try { opts.pool.setTotal(opts.baseCount + (opts.outbox.extraUrls ? opts.outbox.extraUrls().length : 0)); } catch (e) {}
+        }
+        return sock;
     }
 
     /* Open the profile index sockets. Lives here so the seven pages do not each
@@ -351,7 +504,13 @@
         fallbackProfile: fallbackProfile,
         createResolver: createResolver,
         escapeHtml: escapeHtml,
-        DEFAULT_PROFILE_RELAYS: ['wss://purplepag.es', 'wss://relay.nostr.net']
+        isNewerEvent: isNewerEvent,
+        isNewerProfile: isNewerProfile,
+        rememberProfile: rememberProfile,
+        followAuthorProfile: followAuthorProfile,
+        connectAuthorProfileRelay: connectAuthorProfileRelay,
+        DEFAULT_PROFILE_RELAYS: ['wss://purplepag.es', 'wss://relay.nostr.net'],
+        PROFILE_OUTBOX_CAP: PROFILE_OUTBOX_CAP
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

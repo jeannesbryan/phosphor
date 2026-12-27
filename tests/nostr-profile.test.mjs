@@ -66,6 +66,11 @@ function eq(name, got, want) {
     eq('missing lud16 is null, not undefined', q.lud16, null);
     eq('missing lud06 is null, not undefined', q.lud06, null);
 }
+{
+    const p = prof.makeProfile({ name: 'Yonle', picture: 'https://x/new.png' }, 'aa', 1798226940, 'abc');
+    eq('created_at is carried so a later stale copy can be refused', p.created_at, 1798226940);
+    eq('event id is carried for replaceable ties', p.id, 'abc');
+}
 
 // --------------------------------------------------------- displayProfile
 /* A pending placeholder is truthy but has no name. `cache[x] || fallback`
@@ -107,6 +112,7 @@ function eq(name, got, want) {
     eq('a record with no handle at all yields empty strings',
         [prof.normalizeCached({ name: 'n' }, 'aa').handle, prof.normalizeCached({ name: 'n' }, 'aa').handleLine], ['', '']);
     eq('lud16 survives normalisation', prof.normalizeCached({ name: 'n', lud16: 'a@b' }, 'aa').lud16, 'a@b');
+    eq('created_at survives normalisation', prof.normalizeCached({ name: 'n', created_at: 50, id: 'zz' }, 'aa').created_at, 50);
 }
 
 eq('fallback name is Node_ plus four uppercase chars', prof.fallbackName('3b4a00cdff'), 'Node_3B4A');
@@ -238,6 +244,100 @@ function sock(state) { return { readyState: state, sent: [], send(d) { this.sent
     eq('ignores a null content object', h.r.absorb({ kind: 0, pubkey: 'x', content: 'null' }), false);
     eq('ignores a missing event', h.r.absorb(null), false);
 }
+/* Kind 0 is replaceable. The first copy to arrive used to win forever, so a
+   stale index could pin a dead picture even after a newer profile showed up. */
+{
+    const h = harness();
+    h.sockets.push(sock(1));
+    h.r.lookup('yonle');
+    const older = h.r.absorb({
+        kind: 0, pubkey: 'yonle', id: 'old', created_at: 1769344313,
+        content: '{"name":"Yonle (in fever)","picture":"https://dead.example/old.png"}'
+    });
+    eq('the first profile is accepted', older, true);
+    eq('and its picture is shown', h.calls.resolved.yonle.picture, 'https://dead.example/old.png');
+    const stale = h.r.absorb({
+        kind: 0, pubkey: 'yonle', id: 'older-still', created_at: 1700000000,
+        content: '{"name":"stale","picture":"https://dead.example/stale.png"}'
+    });
+    eq('an older kind 0 is ignored', stale, false);
+    eq('and does not replace the picture already shown', h.calls.resolved.yonle.picture, 'https://dead.example/old.png');
+    const newer = h.r.absorb({
+        kind: 0, pubkey: 'yonle', id: 'new', created_at: 1798226940,
+        content: '{"name":"Yonle","picture":"https://live.example/new.png"}'
+    });
+    eq('a newer kind 0 replaces the stale one', newer, true);
+    eq('the live picture wins', h.calls.resolved.yonle.picture, 'https://live.example/new.png');
+    eq('the newer name wins too', h.calls.resolved.yonle.name, 'Yonle');
+}
+{
+    const h = harness();
+    h.sockets.push(sock(1));
+    h.r.lookup('tie');
+    h.r.absorb({ kind: 0, pubkey: 'tie', id: 'b', created_at: 10, content: '{"name":"b"}' });
+    const lower = h.r.absorb({ kind: 0, pubkey: 'tie', id: 'a', created_at: 10, content: '{"name":"a"}' });
+    eq('on a created_at tie the lower id wins', lower, true);
+    eq('and that profile is the one kept', h.calls.resolved.tie.name, 'a');
+    const higher = h.r.absorb({ kind: 0, pubkey: 'tie', id: 'c', created_at: 10, content: '{"name":"c"}' });
+    eq('a higher id on the same timestamp is ignored', higher, false);
+}
+{
+    const cache = { pendingguy: { pending: true } };
+    ok('a pending placeholder is replaced',
+        prof.rememberProfile(cache, 'pendingguy', { name: 'n', created_at: 1, id: 'a' }));
+    ok('an older profile does not overwrite a newer cached one',
+        !prof.rememberProfile(cache, 'pendingguy', { name: 'old', created_at: 0, id: 'z' }));
+    eq('the newer cached name stays', cache.pendingguy.name, 'n');
+    ok('an untimestamped cache record yields to a live profile',
+        prof.rememberProfile({ aa: { name: 'cached', picture: 'old' } }, 'aa', { name: 'live', created_at: 9, id: 'n' }));
+}
+{
+    const h = harness();
+    const s = sock(1);
+    h.sockets.push(s);
+    h.r.lookup('askme');
+    h.r.absorb({ kind: 0, pubkey: 'askme', created_at: 1, content: '{"name":"n"}' });
+    const before = s.sent.length;
+    h.r.ask('askme');
+    eq('ask re-requests kind 0 even after the profile was found', s.sent.length, before + 1);
+}
+{
+    const asked = {};
+    const opened = { n: 0 };
+    const connected = [];
+    const fakeOutbox = {
+        expandRelays: (pk, opts) => {
+            connected.push(pk);
+            opts.connect('wss://relay.momostr.pink');
+            return Promise.resolve([]);
+        }
+    };
+    const h = harness();
+    ok('followAuthorProfile asks the write relays once',
+        prof.followAuthorProfile('yonle', {
+            asked: asked, opened: opened, outbox: fakeOutbox, resolver: h.r,
+            connect: () => ({ readyState: 1 })
+        }));
+    eq('the author was expanded', connected, ['yonle']);
+    eq('one extra socket counted', opened.n, 1);
+    ok('a second follow for the same author is skipped',
+        !prof.followAuthorProfile('yonle', { asked: asked, opened: opened, outbox: fakeOutbox, connect: () => ({}) }));
+}
+{
+    const h = harness();
+    const s = sock(1);
+    h.sockets.push(s);
+    h.r.lookup('latewrite');
+    const before = s.sent.length;
+    const fakeOutbox = {
+        expandRelays: () => Promise.resolve([])
+    };
+    prof.followAuthorProfile('latewrite', {
+        asked: {}, opened: { n: 0 }, outbox: fakeOutbox, resolver: h.r,
+        connect: () => ({ readyState: 1 })
+    });
+    eq('follow asks immediately on the sockets already open', s.sent.length > before, true);
+}
 // stats are honest about what is still pending
 {
     const h = harness();
@@ -361,6 +461,15 @@ for (const name of WIRED) {
         !/let info = profileCache\[[^\]]+\] \|\| \{/.test(src) && !/let rpInfo = profileCache\[/.test(src));
     ok(name + ': routes the request through the resolver',
         /if \(profileResolver\) \{ profileResolver\.lookup\(pubkey\); \}/.test(src));
+    /* A cache hit used to skip the network, so a stale IndexedDB picture stayed
+       on screen for the rest of the session. */
+    ok(name + ': a cached profile is still refreshed from the network',
+        /if \(cached[\s\S]{0,900}profileResolver\.lookup\(pubkey\)/.test(src)
+        && !/if \(cached[\s\S]{0,500}return;/.test(src));
+    ok(name + ': asks the author write relays for a newer kind 0',
+        /followAuthorProfile\(pubkey/.test(src));
+    ok(name + ': refuses to replace a newer profile with an older one',
+        /rememberProfile\(/.test(src));
 }
 
 /* Those five render sites must hand the CACHE ENTRY to displayProfile, not a

@@ -45,7 +45,7 @@
     <script src="/assets/nostr-notif-order.js?v=20261116a"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person showed up as "Node_3B4A". See the note in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261225b"></script>
+    <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261116a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
@@ -74,6 +74,7 @@
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
     <script src="/assets/nostr-relay.js?v=20261225b"></script>
+    <script src="/assets/nostr-outbox.js?v=20261225c"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -213,7 +214,8 @@
                 });
             },
             onResolve: (pubkey, profile) => {
-                profileCache[pubkey] = profile;
+                if (window.NostrProfile && !window.NostrProfile.rememberProfile(profileCache, pubkey, profile)) return;
+                if (!window.NostrProfile) profileCache[pubkey] = profile;
                 saveProfileToCache(pubkey, profile);
                 updatePostUI(pubkey);
             }
@@ -227,16 +229,42 @@
                the other handle shape; normalise before reading it. */
             if (cached && window.NostrProfile) cached = window.NostrProfile.normalizeCached(cached, pubkey);
             if (cached && cached.name) {
-                profileCache[pubkey] = { name: cached.name, handleLine: cached.handleLine || cached.handle || `@${pubkey.substring(0, 8)}`, picture: cached.picture, nip05: cached.nip05 || '', pending: false };
+                profileCache[pubkey] = { name: cached.name, handleLine: cached.handleLine || cached.handle || `@${pubkey.substring(0, 8)}`, picture: cached.picture, nip05: cached.nip05 || '', created_at: cached.created_at || 0, id: cached.id || '', pending: false };
                 updatePostUI(pubkey);
-                return;
             }
-            /* No cached copy: let the resolver retry. If the module failed to
-               load, still ask the open relays once so nothing regresses. */
+            /* Cache is a preview. Kind 0 is replaceable, so the network is asked
+               even when a stored copy is already on screen. */
             if (profileResolver) { profileResolver.lookup(pubkey); } else {
                 let req = JSON.stringify(["REQ", "prof-lookup-" + pubkey.substring(0, 8), { "kinds": [0], "authors": [pubkey], "limit": 1 }]);
                 activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { try { sock.send(req); } catch (e) {} } });
             }
+            requestAuthorProfileOutbox(pubkey);
+        }
+
+        let profileOutboxAsked = {};
+        let profileOutboxOpened = { n: 0 };
+        function requestAuthorProfileOutbox(pubkey) {
+            if (!pubkey || !window.NostrProfile || !window.NostrProfile.followAuthorProfile) return;
+            window.NostrProfile.followAuthorProfile(pubkey, {
+                asked: profileOutboxAsked,
+                opened: profileOutboxOpened,
+                outbox: outboxRouter,
+                existingUrls: RELAYS,
+                resolver: profileResolver,
+                connect: function (url, pk) {
+                    return window.NostrProfile.connectAuthorProfileRelay(url, {
+                        pool: relayPool,
+                        baseCount: RELAYS.length,
+                        sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
+                        onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
+                        resolver: profileResolver,
+                        pubkey: pk,
+                        asked: profileOutboxAsked,
+                        outbox: outboxRouter,
+                        sockets: activeSockets
+                    });
+                }
+            });
         }
 
         let RELAYS = []; let BLOSSOM_SERVERS = []; let currentUserPubkey = localStorage.getItem('phosphor_pubkey') || null; let profileCache = {}; let eventsCache = {}; let quoteTargetEvent = null; let relayStatusMap = {}; let relayPool = null;
@@ -289,6 +317,7 @@
             let btn = document.getElementById('loadOlderBtn');
             if (btn) btn.addEventListener('click', loadOlderNotifs);
         }); let activeSockets = [];
+        let outboxRouter = window.NostrOutbox ? NostrOutbox.createOutbox({ getSockets: () => activeSockets }) : null;
 
         /* Optional profile indexes. Set to [] in config.json to disable. */
         let profileSockets = [];

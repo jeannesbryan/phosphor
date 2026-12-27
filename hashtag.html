@@ -33,7 +33,7 @@
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-note.js?v=20261227d"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
-    <script src="/assets/nostr-profile.js?v=20261225b"></script>
+    <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <script src="/assets/nostr-nip27.js?v=20261116a"></script>
     <script src="/assets/nostr-auth.js?v=20261225b"></script>
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
@@ -45,6 +45,7 @@
     <script src="/assets/nostr-bunker.js?v=20261227a"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <script src="/assets/nostr-relay.js?v=20261225b"></script>
+    <script src="/assets/nostr-outbox.js?v=20261225c"></script>
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <script src="/assets/nostr-card.js?v=20261116a"></script>
     <script src="/assets/form-utils.js?v=20261017i"></script>
@@ -108,6 +109,7 @@
         let profileCache = {};
         let eventsCache = {};
         let activeSockets = [];
+        let outboxRouter = window.NostrOutbox ? NostrOutbox.createOutbox({ getSockets: () => activeSockets }) : null;
         let relayStatusMap = {};
         let relayPool = null;
         let lastFeedFilter = null;
@@ -222,6 +224,57 @@
             profileCache[pubkey] = { pending: true, name: 'Node_' + pubkey.substring(0, 4).toUpperCase(), handle: '@' + pubkey.substring(0, 8) };
             let req = JSON.stringify(["REQ", "prof-lookup-" + pubkey.substring(0, 8), { "kinds": [0], "authors": [pubkey], "limit": 1 }]);
             activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); });
+            requestAuthorProfileOutbox(pubkey);
+        }
+
+        let profileOutboxAsked = {};
+        let profileOutboxOpened = { n: 0 };
+        function requestAuthorProfileOutbox(pubkey) {
+            if (!pubkey || !window.NostrProfile || !window.NostrProfile.followAuthorProfile) return;
+            window.NostrProfile.followAuthorProfile(pubkey, {
+                asked: profileOutboxAsked,
+                opened: profileOutboxOpened,
+                outbox: outboxRouter,
+                existingUrls: RELAYS,
+                onRelaysReady: function (pk) {
+                    let req = JSON.stringify(["REQ", "prof-lookup-" + pk.substring(0, 8), { "kinds": [0], "authors": [pk], "limit": 1 }]);
+                    activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); });
+                },
+                connect: function (url, pk) {
+                    return window.NostrProfile.connectAuthorProfileRelay(url, {
+                        pool: relayPool,
+                        baseCount: RELAYS.length,
+                        sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
+                        pubkey: pk,
+                        asked: profileOutboxAsked,
+                        outbox: outboxRouter,
+                        sockets: activeSockets,
+                        onOpen: function (sock) {
+                            sock.send(JSON.stringify(["REQ", "prof-lookup-" + pk.substring(0, 8), { "kinds": [0], "authors": [pk], "limit": 1 }]));
+                        },
+                        onMessage: function (event) {
+                            try {
+                                let data = JSON.parse(event.data);
+                                if (data[0] === "EVENT" && data[2]) {
+                                    let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return;
+                                    if (ev.kind === 0) applyHashtagProfile(ev);
+                                }
+                            } catch (e) {}
+                        }
+                    });
+                }
+            });
+        }
+
+        function applyHashtagProfile(ev) {
+            try {
+                let meta = JSON.parse(ev.content);
+                let next = window.NostrProfile ? NostrProfile.makeProfile(meta, ev.pubkey, ev.created_at, ev.id) : { name: meta.name || ev.pubkey.substring(0, 8), handle: '@' + ev.pubkey.substring(0, 8), created_at: ev.created_at, id: ev.id };
+                if (window.NostrProfile && !NostrProfile.rememberProfile(profileCache, ev.pubkey, next)) return;
+                if (!window.NostrProfile) profileCache[ev.pubkey] = next;
+                document.querySelectorAll('.author-' + ev.pubkey).forEach(el => { el.textContent = profileCache[ev.pubkey].name; });
+                document.querySelectorAll('.avatar-' + ev.pubkey).forEach(el => { if (profileCache[ev.pubkey].picture) el.innerHTML = `<img src="${escapeHtml(profileCache[ev.pubkey].picture)}" alt="Avatar">`; });
+            } catch (e) {}
         }
 
         function connectRelays() {
@@ -248,11 +301,7 @@
                                     return;
                                 }
                                 if (ev.kind === 0) {
-                                    try {
-                                        let meta = JSON.parse(ev.content);
-                                        profileCache[ev.pubkey] = window.NostrProfile ? NostrProfile.makeProfile(meta, ev.pubkey) : { name: meta.name || ev.pubkey.substring(0, 8), handle: '@' + ev.pubkey.substring(0, 8) };
-                                        document.querySelectorAll('#post-' + ev.id).forEach(() => {});
-                                    } catch (e) {}
+                                    applyHashtagProfile(ev);
                                     return;
                                 }
                                 if (ev.kind === 1 || ev.kind === 30023) renderEvent(ev);

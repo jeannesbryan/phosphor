@@ -56,7 +56,7 @@
     <script src="/assets/nostr-like.js?v=20261017i"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person shows up as "Node_3B4A". Rules live in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261225b"></script>
+    <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261116a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
@@ -367,8 +367,10 @@
                 });
             },
             onResolve: (pubkey, profile) => {
-                followingProfilesCache[pubkey] = profile;
+                if (window.NostrProfile && !window.NostrProfile.rememberProfile(followingProfilesCache, pubkey, profile)) return;
+                if (!window.NostrProfile) followingProfilesCache[pubkey] = profile;
                 saveProfileToCache(pubkey, profile);
+                updatePostUI(pubkey);
                 revealZapButtons(pubkey);
                 if (followingModal.style.display === 'flex') renderFollowingListUI();
                 if (followersModal.style.display === 'flex') renderFollowersListUI();
@@ -385,22 +387,52 @@
                the other handle shape; normalise before reading it. */
             if (cached && window.NostrProfile) cached = window.NostrProfile.normalizeCached(cached, pubkey);
             if (cached) {
-                followingProfilesCache[pubkey] = { name: cached.name, handle: cached.handle, picture: cached.picture, nip05: cached.nip05 || null, lud16: cached.lud16 || null, lud06: cached.lud06 || null, pending: false };
+                followingProfilesCache[pubkey] = { name: cached.name, handle: cached.handle, picture: cached.picture, nip05: cached.nip05 || null, lud16: cached.lud16 || null, lud06: cached.lud06 || null, created_at: cached.created_at || 0, id: cached.id || '', pending: false };
                 revealZapButtons(pubkey);
                 if (followingModal.style.display === 'flex') renderFollowingListUI();
                 if (followersModal.style.display === 'flex') renderFollowersListUI();
                 if (mutedModal.style.display === 'flex') renderMutedListUI();
                 triggerDebouncedRender();
-            } else {
-                if (profileResolver) { profileResolver.lookup(pubkey); } else { let req = JSON.stringify(["REQ", "prof-lookup-" + pubkey.substring(0, 8), { "kinds": [0], "authors": [pubkey], "limit": 1 }]); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); }); }
             }
+            /* Cache is a preview. Kind 0 is replaceable, and a stored copy can
+               be an older picture the indexes have not replaced yet. */
+            if (profileResolver) { profileResolver.lookup(pubkey); } else { let req = JSON.stringify(["REQ", "prof-lookup-" + pubkey.substring(0, 8), { "kinds": [0], "authors": [pubkey], "limit": 1 }]); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); }); }
+            requestAuthorProfileOutbox(pubkey);
+        }
+
+        let profileOutboxAsked = {};
+        let profileOutboxOpened = { n: 0 };
+        function requestAuthorProfileOutbox(pubkey) {
+            if (!pubkey || !window.NostrProfile || !window.NostrProfile.followAuthorProfile) return;
+            window.NostrProfile.followAuthorProfile(pubkey, {
+                asked: profileOutboxAsked,
+                opened: profileOutboxOpened,
+                outbox: outboxRouter,
+                existingUrls: RELAYS,
+                resolver: profileResolver,
+                connect: function (url, pk) {
+                    return window.NostrProfile.connectAuthorProfileRelay(url, {
+                        pool: relayPool,
+                        baseCount: RELAYS.length,
+                        sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
+                        onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
+                        resolver: profileResolver,
+                        pubkey: pk,
+                        asked: profileOutboxAsked,
+                        outbox: outboxRouter,
+                        sockets: activeSockets,
+                        onOpen: function (sock) { sendTargetReqs(sock); },
+                        onMessage: handleProfileRelayMessage
+                    });
+                }
+            });
         }
 
         let RELAYS = []; let BLOSSOM_SERVERS = [];
         let currentUserPubkey = localStorage.getItem('phosphor_pubkey') || null;
         let targetPubkey = new URLSearchParams(window.location.search).get('pubkey');
         let isMyProfile = false;
-        let profileAvatarUrl = null; let profileNameTxt = "User Name"; let profileHandleTxt = "@handle"; let profileNip05Txt = ""; let myRawProfileData = null; let zapProfileMeta = null;
+        let profileAvatarUrl = null; let profileNameTxt = "User Name"; let profileHandleTxt = "@handle"; let profileNip05Txt = ""; let myRawProfileData = null; let zapProfileMeta = null; let targetProfileEvent = null;
         let quoteTargetEvent = null; let editTargetEvent = null;
         let userEventsList = []; let relayStatusMap = {}; let relayPool = null;
 
@@ -1093,6 +1125,9 @@
 
                     if (ev.kind === 0) {
                         try {
+                            if (targetProfileEvent && window.NostrProfile && !window.NostrProfile.isNewerEvent(ev, targetProfileEvent)) { /* older replaceable copy */ }
+                            else {
+                            targetProfileEvent = ev;
                             let profileData = JSON.parse(ev.content); if (isMyProfile) myRawProfileData = ev.content;
                             if (profileData.name || profileData.display_name) { profileNameTxt = profileData.display_name || profileData.name; if (window.NostrNote) profileName.innerHTML = NostrNote.emojifyHtml(escapeHtml(profileNameTxt), ev); else profileName.textContent = profileNameTxt; }
                             let nip05Local = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[0] : ''; let rawNameStr = profileData.name || profileData.display_name || targetPubkey.substring(0, 8); profileHandleTxt = nip05Local ? `@${nip05Local.toLowerCase()}` : `@${rawNameStr.toLowerCase().replace(/\s+/g, '')}`; let domainPart = (profileData.nip05 && profileData.nip05.includes('@')) ? profileData.nip05.split('@')[1] : '';
@@ -1111,6 +1146,7 @@
                             let safeWebsite = (profileData.website && window.NostrGuard) ? NostrGuard.safeHttpUrl(String(profileData.website)) : null; if (safeWebsite) { webLink.href = safeWebsite; webLink.textContent = safeWebsite.replace(/^https?:\/\//, ''); profileWebsite.classList.remove('hidden'); } else { webLink.removeAttribute('href'); profileWebsite.classList.add('hidden'); }
                             if (profileData.picture) { profileAvatarUrl = profileData.picture; profileAvatarBox.innerHTML = `<img src="${escapeHtml(profileData.picture)}" alt="Avatar">`; }
                             if (profileData.banner) { profileBannerBox.innerHTML = `<img src="${escapeHtml(profileData.banner)}" alt="Banner">`; }
+                            }
                         } catch(e){}
                     }
 
@@ -1144,6 +1180,9 @@
                 onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
                 onOpen: function (sock) {
                     if (profileResolver) profileResolver.flush();
+                    if (profileResolver && typeof profileOutboxAsked !== 'undefined') {
+                        Object.keys(profileOutboxAsked).forEach(function (pk) { if (profileOutboxAsked[pk]) profileResolver.ask(pk); });
+                    }
                     sendTargetReqs(sock);
                 },
                 onMessage: handleProfileRelayMessage

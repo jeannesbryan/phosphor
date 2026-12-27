@@ -61,7 +61,7 @@
     <script src="/assets/nostr-like.js?v=20261017i"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person shows up as "Node_3B4A". Rules live in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261225b"></script>
+    <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261116a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
@@ -246,7 +246,8 @@
                 });
             },
             onResolve: (pubkey, profile) => {
-                profileCache[pubkey] = profile;
+                if (window.NostrProfile && !window.NostrProfile.rememberProfile(profileCache, pubkey, profile)) return;
+                if (!window.NostrProfile) profileCache[pubkey] = profile;
                 saveProfileToCache(pubkey, profile);
                 updatePostUI(pubkey);
                 revealZapButtons(pubkey);
@@ -259,8 +260,41 @@
             /* A cached record may come from an older page version that stored
                the other handle shape; normalise before reading it. */
             if (cached && window.NostrProfile) cached = window.NostrProfile.normalizeCached(cached, pubkey);
-            if (cached) { profileCache[pubkey] = { name: cached.name, handleLine: cached.handleLine, picture: cached.picture, lud16: cached.lud16 || null, lud06: cached.lud06 || null, pending: false }; if (pubkey === currentUserPubkey && cached.picture) { myReplyAvatar.innerHTML = `<img src="${escapeHtml(cached.picture)}" alt="Me">`; } updatePostUI(pubkey); revealZapButtons(pubkey); } 
-            else { if (profileResolver) { profileResolver.lookup(pubkey); } else { let req = JSON.stringify(["REQ", "prof-lookup-" + pubkey.substring(0, 8), { "kinds": [0], "authors": [pubkey], "limit": 1 }]); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); }); } }
+            if (cached) { profileCache[pubkey] = { name: cached.name, handleLine: cached.handleLine, picture: cached.picture, lud16: cached.lud16 || null, lud06: cached.lud06 || null, created_at: cached.created_at || 0, id: cached.id || '', pending: false }; if (pubkey === currentUserPubkey && cached.picture) { myReplyAvatar.innerHTML = `<img src="${escapeHtml(cached.picture)}" alt="Me">`; } updatePostUI(pubkey); revealZapButtons(pubkey); }
+            if (profileResolver) { profileResolver.lookup(pubkey); } else { let req = JSON.stringify(["REQ", "prof-lookup-" + pubkey.substring(0, 8), { "kinds": [0], "authors": [pubkey], "limit": 1 }]); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(req); }); }
+            requestAuthorProfileOutbox(pubkey);
+        }
+
+        let profileOutboxAsked = {};
+        let profileOutboxOpened = { n: 0 };
+        function requestAuthorProfileOutbox(pubkey) {
+            if (!pubkey || !window.NostrProfile || !window.NostrProfile.followAuthorProfile) return;
+            window.NostrProfile.followAuthorProfile(pubkey, {
+                asked: profileOutboxAsked,
+                opened: profileOutboxOpened,
+                outbox: outboxRouter,
+                existingUrls: RELAYS,
+                resolver: profileResolver,
+                connect: function (url, pk) {
+                    return window.NostrProfile.connectAuthorProfileRelay(url, {
+                        pool: relayPool,
+                        baseCount: RELAYS.length,
+                        sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null,
+                        onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
+                        resolver: profileResolver,
+                        pubkey: pk,
+                        asked: profileOutboxAsked,
+                        outbox: outboxRouter,
+                        sockets: activeSockets,
+                        onOpen: function (sock) {
+                            let filterObj = { "kinds": [30023], "limit": 50, "authors": [pk] };
+                            if (articleId) filterObj.ids = [articleId];
+                            sock.send(JSON.stringify(["REQ", "fetch-nip23", filterObj]));
+                        },
+                        onMessage: function (event) { handleNotesRelayMessage(event, null, dTagParam); }
+                    });
+                }
+            });
         }
 
         let RELAYS = []; let BLOSSOM_SERVERS = [];
