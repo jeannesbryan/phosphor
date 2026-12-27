@@ -647,6 +647,31 @@ for (const p of PAGES) {
 ok('NostrCard.renderText does not resolve NIP-19 ids',
     !/nip19|npub1|note1/.test(readFileSync(join(root, 'assets', 'nostr-card.js'), 'utf8')));
 
+{
+    const html = [
+        '<meta property="og:site_name" content="The Conversation" />',
+        '<meta property="og:title" content="Gerobak kopi menyerbu jalanan: Sinyal buruk kualitas lapangan kerja Indonesia" />',
+        '<meta property="og:description" content="Bisnis swasta harus diberikan iklim berusaha yang baik untuk berkembang." />',
+        '<meta property="og:image" content="https://images.theconversation.com/files/778497/original/file.jpeg" />'
+    ].join('');
+    const preview = note.parseOpenGraph(html, 'https://theconversation.com/gerobak-kopi');
+    eq('og:title is read', preview && preview.title,
+        'Gerobak kopi menyerbu jalanan: Sinyal buruk kualitas lapangan kerja Indonesia');
+    eq('og:site_name is read', preview && preview.site, 'The Conversation');
+    ok('og:image is kept when it is https', preview && /^https:\/\/images\.theconversation\.com\//.test(preview.image));
+    eq('a news article URL is previewable',
+        note.previewableUrl('https://theconversation.com/gerobak-kopi-menyerbu-jalanan-sinyal-buruk-kualitas-lapangan-kerja-indonesia-298682'),
+        'https://theconversation.com/gerobak-kopi-menyerbu-jalanan-sinyal-buruk-kualitas-lapangan-kerja-indonesia-298682');
+    eq('an image URL is not given an Open Graph card',
+        note.previewableUrl('https://fedimedia.example/media/photo.png'), null);
+    eq('a GitHub repo URL stays on the GitHub card',
+        note.previewableUrl('https://github.com/honojs/hono'), null);
+    eq('http URLs are refused', note.previewableUrl('http://theconversation.com/x'), null);
+    const card = note.ogCardHtml(preview);
+    ok('the card links to the article', card.indexOf('https://theconversation.com/gerobak-kopi') !== -1);
+    ok('the card title is escaped', note.ogCardHtml({ url: 'https://example.com/', title: '<img src=x>', description: '', image: '', site: '' }).indexOf('<img src=x>') === -1);
+}
+
 console.log(results.join('\n'));
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

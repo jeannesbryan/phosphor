@@ -14,6 +14,7 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Versatile Authentication:** Supports NIP-07 browser extensions (nos2x, Alby), Secure Encrypted Keys (NIP-49 / ncryptsec), NIP-46 Remote Signers (Bunker URI), and Raw Private Keys (nsec/hex) using an internal client-side signer powered by `nostr-tools`.
 *   **Quoted Notes (NIP-18):** A note that quotes another one shows the quoted note as a compact card. The quoted note is fetched from the relay named in its `q` tag, which is often not one of your own relays.
 *   **GitHub Link Cards:** A link to a repository or file on github.com renders a small card with the repo name, description, stars, language and file path. Cached locally for 6 hours; if the API is unreachable or rate-limited, the link simply stays a link.
+*   **Open Graph Link Cards:** A news or article URL renders a card with the page title, site name, description and image. The browser cannot read those pages itself (they send no CORS header), so a Pages Function at `/og` fetches the HTML and returns only the preview fields. If the preview is missing, the original link stays.
 *   **Clean Timeline (NIP-10):** Replies stay out of the timeline and live in threads, where a note shows its replies. Quote posts are not affected — only notes that point at a parent with an `e` tag are held back. Reply counters still count every reply that arrives.
 *   **Profile Replies:** A profile feed also shows that author's kind 1 replies. Each reply card draws the parent note above the reply text (`> REPLYING TO`), fetching the parent from the relay hint on the `e` tag when it is not on the connected relays.
 *   **Long Form Article (NIP-23):** Read and author Markdown articles directly from the Nostr network with a built-in clean editor.
@@ -85,10 +86,10 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3646 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3655 assertions
 
 node tests/nostr-guard.test.mjs         # 358 assertions
-node tests/nostr-note.test.mjs          # 254 assertions
+node tests/nostr-note.test.mjs          # 263 assertions
 node tests/nostr-session.test.mjs       # 176 assertions
 node tests/nostr-profile.test.mjs       # 206 assertions
 node tests/nostr-media-event.test.mjs   # 157 assertions

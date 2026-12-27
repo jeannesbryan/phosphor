@@ -12,6 +12,10 @@
    3. GitHub link previews: repo/file links such as
       github.com/owner/repo/blob/main/docs/FILE.md that used to be plain text
       are now a small card with the repo name, description, stars, language.
+   4. Open Graph link previews: a news or article URL becomes a card with the
+      page title, description and image. The browser cannot read those tags
+      itself (the other site sends no CORS header), so the HTML is read by
+      /og on this origin.
 
    Why one file
    ------------
@@ -414,30 +418,178 @@
         }).catch(function () { return null; });
     }
 
+    function decodeEntities(s) {
+        return String(s == null ? '' : s)
+            .replace(/&amp;/g, '&')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;|&apos;/g, "'")
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&#(\d+);/g, function (_, n) {
+                var c = Number(n);
+                return c > 0 && c < 65536 ? String.fromCharCode(c) : '';
+            });
+    }
+
+    function metaContent(html, keys) {
+        for (var i = 0; i < keys.length; i++) {
+            var escaped = keys[i].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            var propFirst = new RegExp(
+                '<meta\\b[^>]*?(?:property|name)\\s*=\\s*["\']' + escaped + '["\'][^>]*?content\\s*=\\s*["\']([^"\']*)["\']',
+                'i'
+            );
+            var contentFirst = new RegExp(
+                '<meta\\b[^>]*?content\\s*=\\s*["\']([^"\']*)["\'][^>]*?(?:property|name)\\s*=\\s*["\']' + escaped + '["\']',
+                'i'
+            );
+            var m = propFirst.exec(html) || contentFirst.exec(html);
+            if (m && m[1] && m[1].trim()) return decodeEntities(m[1].trim());
+        }
+        return '';
+    }
+
+    /* Read the preview fields out of a page's HTML. Pure: no network. */
+    function parseOpenGraph(html, pageUrl) {
+        if (typeof html !== 'string' || !html) return null;
+        var title = metaContent(html, ['og:title', 'twitter:title']);
+        if (!title) {
+            var tm = /<title\b[^>]*>([^<]{1,300})<\/title>/i.exec(html);
+            title = tm ? decodeEntities(tm[1]).trim() : '';
+        }
+        var description = metaContent(html, ['og:description', 'twitter:description', 'description']);
+        var image = metaContent(html, ['og:image', 'og:image:url', 'twitter:image', 'twitter:image:src']);
+        var site = metaContent(html, ['og:site_name']);
+        if (image && pageUrl) {
+            try { image = new URL(image, pageUrl).href; } catch (e) { image = ''; }
+        }
+        if (image && global.NostrGuard && typeof global.NostrGuard.safeHttpUrl === 'function') {
+            image = global.NostrGuard.safeHttpUrl(image) || '';
+            if (image && !/^https:/i.test(image)) image = '';
+        } else if (image && !/^https:\/\//i.test(image)) {
+            image = '';
+        }
+        title = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+        description = String(description || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+        site = String(site || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (!title && !description && !image) return null;
+        return { url: pageUrl || '', title: title, description: description, image: image || '', site: site };
+    }
+
+    var MEDIA_EXT = /\.(?:jpe?g|png|gif|webp|svg|mp4|webm|ogg|mp3|wav|m4a)(?:$|\?)/i;
+
+    /* A URL worth asking for an Open Graph card. Media files, YouTube and
+       GitHub already have their own cards. */
+    function previewableUrl(raw) {
+        var href = raw;
+        if (global.NostrGuard && typeof global.NostrGuard.safeHttpUrl === 'function') {
+            href = global.NostrGuard.safeHttpUrl(raw);
+        }
+        if (!href || !/^https:\/\//i.test(href)) return null;
+        var u;
+        try { u = new URL(href); } catch (e) { return null; }
+        if (MEDIA_EXT.test(u.pathname) || MEDIA_EXT.test(href)) return null;
+        if (githubRepo(href)) return null;
+        if (global.NostrEmbed && typeof global.NostrEmbed.youTubeId === 'function' && global.NostrEmbed.youTubeId(href)) return null;
+        var host = u.hostname.toLowerCase();
+        if (host === 'youtu.be' || host === 'youtube.com' || host.slice(-12) === '.youtube.com') return null;
+        return href;
+    }
+
+    function ogCardHtml(preview) {
+        if (!preview || !preview.url) return '';
+        var esc = escapeAttr;
+        var href = preview.url;
+        if (global.NostrGuard && typeof global.NostrGuard.safeHttpUrl === 'function') {
+            href = global.NostrGuard.safeHttpUrl(preview.url) || '';
+        }
+        if (!href) return '';
+        var img = preview.image || '';
+        return '<a class="og-card" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">'
+            + (img ? '<img class="og-card-image" src="' + esc(img) + '" alt="" loading="lazy">' : '')
+            + '<div class="og-card-main">'
+            + (preview.site ? '<div class="og-card-site">' + esc(preview.site) + '</div>' : '')
+            + (preview.title ? '<div class="og-card-title">' + esc(preview.title) + '</div>' : '')
+            + (preview.description ? '<div class="og-card-desc">' + esc(preview.description) + '</div>' : '')
+            + '</div></a>';
+    }
+
+    var OG_CACHE_PREFIX = 'phosphor:og:';
+
+    function fetchOpenGraph(url) {
+        var href = previewableUrl(url);
+        if (!href) return Promise.resolve(null);
+        var key = OG_CACHE_PREFIX + href;
+        var cached = readCache(key);
+        if (cached) return Promise.resolve(cached);
+        if (typeof global.fetch !== 'function') return Promise.resolve(null);
+        return global.fetch('/og?url=' + encodeURIComponent(href), { headers: { 'Accept': 'application/json' } })
+            .then(function (res) {
+                if (!res.ok) return null;
+                return res.json();
+            })
+            .then(function (data) {
+                if (!data || typeof data !== 'object' || data.error) return null;
+                var preview = {
+                    url: href,
+                    title: typeof data.title === 'string' ? data.title : '',
+                    description: typeof data.description === 'string' ? data.description : '',
+                    image: typeof data.image === 'string' ? data.image : '',
+                    site: typeof data.site === 'string' ? data.site : ''
+                };
+                if (preview.image && global.NostrGuard && typeof global.NostrGuard.safeHttpUrl === 'function') {
+                    preview.image = global.NostrGuard.safeHttpUrl(preview.image) || '';
+                }
+                if (!preview.title && !preview.description && !preview.image) return null;
+                writeCache(key, preview);
+                return preview;
+            })
+            .catch(function () { return null; });
+    }
+
     /* Turn GitHub links inside root into cards. The card is inserted AFTER the
        link (the original link stays) so that if the request fails, nothing
        changes. Each link is marked so it is not processed twice when the page
-       redraws. */
+       redraws. Other https links get an Open Graph card the same way. */
     function upgradeLinks(root, opts) {
         if (!root || typeof root.querySelectorAll !== 'function') return 0;
         opts = opts || {};
-        var links = root.querySelectorAll('a[href*="github.com"]');
+        var links = root.querySelectorAll('a[href]');
         var count = 0;
+        var ogCount = 0;
+        var ogCap = typeof opts.ogCap === 'number' ? opts.ogCap : 2;
 
         Array.prototype.forEach.call(links, function (a) {
             if (a.getAttribute('data-note-preview')) return;
-            var info = githubRepo(a.getAttribute('href'));
-            if (!info) return;
+            var href = a.getAttribute('href');
+            var info = githubRepo(href);
+            if (info) {
+                a.setAttribute('data-note-preview', '1');
+                count++;
+
+                var holder = global.document.createElement('div');
+                holder.className = 'gh-card-holder';
+                if (a.parentNode) a.parentNode.insertBefore(holder, a.nextSibling);
+
+                fetchRepo(info).then(function (data) {
+                    if (!data) { if (holder.parentNode) holder.parentNode.removeChild(holder); return; }
+                    holder.innerHTML = repoCardHtml(info, data);
+                });
+                return;
+            }
+            if (ogCount >= ogCap) return;
+            var previewUrl = previewableUrl(href);
+            if (!previewUrl) return;
             a.setAttribute('data-note-preview', '1');
+            ogCount++;
             count++;
 
-            var holder = global.document.createElement('div');
-            holder.className = 'gh-card-holder';
-            if (a.parentNode) a.parentNode.insertBefore(holder, a.nextSibling);
+            var ogHolder = global.document.createElement('div');
+            ogHolder.className = 'og-card-holder';
+            if (a.parentNode) a.parentNode.insertBefore(ogHolder, a.nextSibling);
 
-            fetchRepo(info).then(function (data) {
-                if (!data) { if (holder.parentNode) holder.parentNode.removeChild(holder); return; }
-                holder.innerHTML = repoCardHtml(info, data);
+            fetchOpenGraph(previewUrl).then(function (preview) {
+                if (!preview) { if (ogHolder.parentNode) ogHolder.parentNode.removeChild(ogHolder); return; }
+                ogHolder.innerHTML = ogCardHtml(preview);
             });
         });
 
@@ -1194,6 +1346,14 @@
         '.gh-card-desc{font-size:0.85em;opacity:0.85;margin-top:2px;word-break:break-word;}',
         '.gh-card-path{font-size:0.78em;opacity:0.6;margin-top:4px;word-break:break-all;}',
         '.gh-card-meta{font-size:0.78em;opacity:0.7;margin-top:4px;}',
+        '.og-card{display:block;margin:10px 0;border:1px solid var(--yt-border, var(--left-border, #2a2a2a));'
+            + 'background:rgba(255,255,255,0.02);text-decoration:none;color:inherit;overflow:hidden;}',
+        '.og-card:hover{background:rgba(0,255,65,0.06);}',
+        '.og-card-image{display:block;width:100%;max-height:220px;object-fit:cover;border-bottom:1px solid var(--yt-border, var(--left-border, #2a2a2a));}',
+        '.og-card-main{padding:10px 12px;}',
+        '.og-card-site{font-size:0.75em;opacity:0.65;margin-bottom:4px;letter-spacing:0.03em;}',
+        '.og-card-title{font-weight:bold;word-break:break-word;}',
+        '.og-card-desc{font-size:0.85em;opacity:0.85;margin-top:4px;word-break:break-word;}',
         /* The quote card is now an <a>: full block, inherits colour, and has a
            hover cue so it clearly looks clickable (going to the quoted note). */
         '.t-quote-card{display:block;border-left:3px solid var(--yt-border, var(--left-border, #2a2a2a));'
@@ -1261,6 +1421,10 @@
         repoCardHtml: repoCardHtml,
         formatCount: formatCount,
         fetchRepo: fetchRepo,
+        parseOpenGraph: parseOpenGraph,
+        previewableUrl: previewableUrl,
+        ogCardHtml: ogCardHtml,
+        fetchOpenGraph: fetchOpenGraph,
         upgradeLinks: upgradeLinks,
         quoteCardHtml: quoteCardHtml,
         quoteHolderIn: quoteHolderIn,
