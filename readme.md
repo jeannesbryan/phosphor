@@ -86,10 +86,10 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 36 files, 3655 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 37 files, 3689 assertions
 
 node tests/nostr-guard.test.mjs         # 358 assertions
-node tests/nostr-note.test.mjs          # 263 assertions
+node tests/nostr-note.test.mjs          # 265 assertions
 node tests/nostr-session.test.mjs       # 176 assertions
 node tests/nostr-profile.test.mjs       # 206 assertions
 node tests/nostr-media-event.test.mjs   # 157 assertions
@@ -111,6 +111,7 @@ node tests/nostr-card.test.mjs          # 80 assertions
 node tests/nostr-nip05.test.mjs         # 79 assertions
 node tests/sw.test.mjs                  # 84 assertions
 node tests/og-image.test.mjs            # 78 assertions
+node tests/og-meta-quotes.test.mjs      # 32 assertions
 node tests/nostr-auth-state.test.mjs    # 72 assertions
 node tests/nostr-relay-info.test.mjs    # 68 assertions
 node tests/nostr-draft.test.mjs         # 64 assertions
@@ -177,6 +178,13 @@ that no page keeps a copy of the rules, so a copy cannot drift again.
 (NIP-18) and GitHub link parsing — including the cases that must *not* match,
 such as `github.com.evil.example`, `gist.github.com` and `javascript:` URLs.
 Its fixtures are three real notes taken from the relay, kept verbatim.
+
+`tests/og-meta-quotes.test.mjs` covers Open Graph meta extraction. A
+double-quoted description such as `content="Hi I'm …"` used to stop at the
+apostrophe, so `/og` returned `"Hi I"`. The same parser lives in the Pages
+Function and in the browser fallback, so both are checked: apostrophes inside
+double quotes, double quotes inside single quotes, and the ordinary cases that
+already worked.
 
 `tests/nostr-embed.test.mjs` covers YouTube URL detection (including the URLs
 that must *not* match, like Vimeo and look-alike domains) and the media

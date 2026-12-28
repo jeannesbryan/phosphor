@@ -52,21 +52,26 @@ function decodeEntities(s) {
 function metaContent(html, keys) {
     for (const key of keys) {
         const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        /* Capture the opening quote and close on that same quote, so an
+           apostrophe inside a double-quoted value (and a double quote inside
+           a single-quoted value) is kept instead of ending the match. */
         const propFirst = new RegExp(
-            '<meta\\b[^>]*?(?:property|name)\\s*=\\s*["\']' + escaped + '["\'][^>]*?content\\s*=\\s*["\']([^"\']*)["\']',
+            '<meta\\b[^>]*?(?:property|name)\\s*=\\s*(["\'])' + escaped + '\\1[^>]*?content\\s*=\\s*(["\'])((?:(?!\\2)[\\s\\S])*)\\2',
             'i'
         );
         const contentFirst = new RegExp(
-            '<meta\\b[^>]*?content\\s*=\\s*["\']([^"\']*)["\'][^>]*?(?:property|name)\\s*=\\s*["\']' + escaped + '["\']',
+            '<meta\\b[^>]*?content\\s*=\\s*(["\'])((?:(?!\\1)[\\s\\S])*)\\1[^>]*?(?:property|name)\\s*=\\s*(["\'])' + escaped + '\\3',
             'i'
         );
-        const m = propFirst.exec(html) || contentFirst.exec(html);
-        if (m && m[1] && m[1].trim()) return decodeEntities(m[1].trim());
+        const propMatch = propFirst.exec(html);
+        const contentMatch = propMatch ? null : contentFirst.exec(html);
+        const raw = propMatch ? propMatch[3] : (contentMatch ? contentMatch[2] : '');
+        if (raw && raw.trim()) return decodeEntities(raw.trim());
     }
     return '';
 }
 
-function parseOpenGraph(html, pageUrl) {
+export function parseOpenGraph(html, pageUrl) {
     if (typeof html !== 'string' || !html) return null;
     const title = metaContent(html, ['og:title', 'twitter:title'])
         || ((/<title\b[^>]*>([^<]{1,300})<\/title>/i.exec(html) || [])[1] || '').trim();
