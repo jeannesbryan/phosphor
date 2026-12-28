@@ -659,6 +659,14 @@ ok('NostrCard.renderText does not resolve NIP-19 ids',
         'Gerobak kopi menyerbu jalanan: Sinyal buruk kualitas lapangan kerja Indonesia');
     eq('og:site_name is read', preview && preview.site, 'The Conversation');
     ok('og:image is kept when it is https', preview && /^https:\/\/images\.theconversation\.com\//.test(preview.image));
+    eq('og:description keeps an apostrophe inside double quotes',
+        note.parseOpenGraph('<meta property="og:title" content="Jeannes Bryan"><meta property="og:description" content="Hi I\'m Jeannes Bryan">',
+            'https://jeannesbryan.my.id/').description,
+        "Hi I'm Jeannes Bryan");
+    eq('og:description keeps a double quote inside single quotes',
+        note.parseOpenGraph('<meta property="og:title" content="Quoted"><meta property=\'og:description\' content=\'He said "hello" today\'>',
+            'https://example.com/').description,
+        'He said "hello" today');
     eq('a news article URL is previewable',
         note.previewableUrl('https://theconversation.com/gerobak-kopi-menyerbu-jalanan-sinyal-buruk-kualitas-lapangan-kerja-indonesia-298682'),
         'https://theconversation.com/gerobak-kopi-menyerbu-jalanan-sinyal-buruk-kualitas-lapangan-kerja-indonesia-298682');
