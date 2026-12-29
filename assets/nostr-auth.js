@@ -166,6 +166,8 @@
         if (!socket || typeof socket.send !== 'function') return false;
         opts = opts || {};
         var previous = socket.onmessage;
+        var hub = global.NostrHub || null;
+        if (hub) { try { hub.attach(socket, relayUrl); } catch (e) { hub = null; } }
         socket.onmessage = function (event) {
             var frame = null;
             try { frame = JSON.parse(event.data); } catch (e) { frame = null; }
@@ -178,6 +180,11 @@
                     if (typeof opts.onResult === 'function') opts.onResult(r, relayUrl);
                 });
                 return;
+            }
+            if (hub) {
+                var consumed = false;
+                try { consumed = hub.observe(frame, socket, relayUrl); } catch (e) {}
+                if (consumed) return;
             }
             if (typeof previous === 'function') return previous.call(socket, event);
         };

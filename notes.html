@@ -49,7 +49,7 @@
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261227h"></script>
+    <script src="/assets/nostr-note.js?v=20261229a"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -63,10 +63,10 @@
          real person shows up as "Node_3B4A". Rules live in that file. -->
     <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
-    <script src="/assets/nostr-nip27.js?v=20261116a"></script>
+    <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261225b"></script>
+    <script src="/assets/nostr-auth.js?v=20261229a"></script>
     <!-- Aturan judul artikel: renderer selalu mencetak judul dari tag `title`,
          lalu memasang isi lewat marked. Artikel yang isinya dibuka dengan
          `# Judul` yang sama jadi tercetak dua kali. Satu file ini yang
@@ -76,8 +76,13 @@
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
+    <script src="/assets/nostr-toast.js?v=20261229a"></script>
+    <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-notify.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-seen.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261227a"></script>
+    <script src="/assets/nostr-session.js?v=20261229a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
@@ -802,7 +807,7 @@
         sendReplyBtn.addEventListener('click', async function() {
             let replyText = replyContentInput.value.trim(); if (!replyText) { alert('> ERROR: Message is empty!'); return; } if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: [["e", articleId || parentEvent?.id || "", "", "root"], ["p", parentEvent ? parentEvent.pubkey : "", ""], ["client", "Phosphor"]], content: replyText, pubkey: currentUserPubkey };
-            rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
+            rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendReplyBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> SUCCESS: Sent to ${sentCount} relays!`); replyContentInput.value = ''; sendReplyBtn.textContent = '> POST_REPLY'; eventsCache[signedEvent.id] = signedEvent; renderReply(signedEvent); } catch (err) { alert('> ERROR: Failed to broadcast.'); sendReplyBtn.textContent = '> POST_REPLY'; }
         });
 
@@ -810,13 +815,13 @@
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent) return; if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
-            rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
+            rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; eventsCache[signedEvent.id] = signedEvent; renderReply(signedEvent); } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
 
         sendEditBtn.addEventListener('click', async function() {
             let newText = editContentInput.value.trim(); if (!newText) { alert('> ERROR: Message is empty!'); return; } if (!editTargetEvent || !currentUserPubkey || !window.nostr) return;
-            try { sendEditBtn.textContent = '> SIGNING...'; let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent); let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; let signedNewEvent = await window.nostr.signEvent(newEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedDelEvent])); sock.send(JSON.stringify(["EVENT", signedNewEvent])); sentCount++; } }); alert(`> EDIT SUCCESS: Updated to ${sentCount} relays!`); let oldCard = document.getElementById(`reply-${editTargetEvent.id}`); if (oldCard) oldCard.remove(); if (eventsCache[editTargetEvent.id]) delete eventsCache[editTargetEvent.id]; eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT'; renderReply(signedNewEvent); } catch (err) { alert('> ERROR: Failed to update event.'); sendEditBtn.textContent = '> UPDATE_EVENT'; }
+            try { sendEditBtn.textContent = '> SIGNING...'; let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent); let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; newEvent = window.NostrNote.withContentTags(newEvent, editTargetEvent); let signedNewEvent = await window.nostr.signEvent(newEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedDelEvent])); sock.send(JSON.stringify(["EVENT", signedNewEvent])); sentCount++; } }); alert(`> EDIT SUCCESS: Updated to ${sentCount} relays!`); let oldCard = document.getElementById(`reply-${editTargetEvent.id}`); if (oldCard) oldCard.remove(); if (eventsCache[editTargetEvent.id]) delete eventsCache[editTargetEvent.id]; eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT'; renderReply(signedNewEvent); } catch (err) { alert('> ERROR: Failed to update event.'); sendEditBtn.textContent = '> UPDATE_EVENT'; }
         });
 
         window.addEventListener('DOMContentLoaded', loadConfig);

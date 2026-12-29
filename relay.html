@@ -38,7 +38,7 @@
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261227h"></script>
+    <script src="/assets/nostr-note.js?v=20261229a"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -54,16 +54,21 @@
          real person shows up as "Node_3B4A". Rules live in that file. -->
     <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
-    <script src="/assets/nostr-nip27.js?v=20261116a"></script>
+    <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261225b"></script>
+    <script src="/assets/nostr-auth.js?v=20261229a"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
+    <script src="/assets/nostr-toast.js?v=20261229a"></script>
+    <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-notify.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-seen.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261227a"></script>
+    <script src="/assets/nostr-session.js?v=20261229a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
@@ -843,7 +848,7 @@
         function parseActivityData(ev) {
             let isSportActivity = false; let actTitle = "Workout"; let actType = "Activity"; let actDist = "0"; let actDistUnit = "km"; let actDur = "00:00:00"; let actEle = "0"; let actEleUnit = "m"; let clientName = "unknown"; let hasExpiration = false; let expTimeStr = "EPHEMERAL_STORY"; let parsedJsonContent = ""; let isJsonPayload = false;
             if (ev.kind === 1301 || ev.kind === 30311 || ev.kind === 33400) { isSportActivity = true; }
-            ev.tags.forEach(t => { if (t[0] === "client") clientName = t[1]; if (t[0] === "expiration") { hasExpiration = true; expTimeStr = window.NostrPulseEvent ? NostrPulseEvent.expiryLabel(ev) : "Expired"; } if (t[0] === "title") actTitle = t[1]; if (t[0] === "activity_type" || t[0] === "activity") { isSportActivity = true; actType = t[1]; } if (t[0] === "t" && ["run", "running", "cycling", "peleton", "hiking", "sport"].includes(t[1].toLowerCase())) { isSportActivity = true; } if (t[0] === "distance") { actDist = t[1]; if(t[2]) actDistUnit = t[2]; } if (t[0] === "duration") actDur = t[1]; if (t[0] === "elevation_gain") { actEle = t[1]; if(t[2]) actEleUnit = t[2]; } });
+            ev.tags.forEach(t => { if (t[0] === "client") clientName = t[1]; if (t[0] === "expiration") { hasExpiration = true; expTimeStr = window.NostrPulseEvent ? NostrPulseEvent.expiryLabel(ev) : "Expired"; } if (t[0] === "title") actTitle = t[1]; if (t[0] === "activity_type" || t[0] === "activity") { isSportActivity = true; actType = t[1]; } if (t[0] === "distance") { actDist = t[1]; if(t[2]) actDistUnit = t[2]; } if (t[0] === "duration") actDur = t[1]; if (t[0] === "elevation_gain") { actEle = t[1]; if(t[2]) actEleUnit = t[2]; } });
             if ((ev.kind === 1 || isSportActivity) && ev.content.trim().startsWith('{') && ev.content.trim().endsWith('}')) {
                 try { let parsedObj = JSON.parse(ev.content.trim()); parsedJsonContent = JSON.stringify(parsedObj, null, 2); isJsonPayload = true; if (parsedObj.sport || parsedObj.activity || parsedObj.type === "sport") { isSportActivity = true; actType = (parsedObj.sport || parsedObj.activity || actType); } if (parsedObj.title) actTitle = parsedObj.title; if (parsedObj.distance) actDist = parsedObj.distance; if (parsedObj.duration) actDur = parsedObj.duration; if (parsedObj.heartrate) { actEle = parsedObj.heartrate; actEleUnit = "bpm"; } } catch (e) {}
             }
@@ -959,13 +964,13 @@
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent) return; if (!currentUserPubkey || !window.nostr) return alert('> ERROR: Not logged in!');
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, [targetWsUrl].concat(OWN_RELAYS)); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
-            rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
+            rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; eventsCache[signedEvent.id] = signedEvent; renderEvent(signedEvent); } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
 
         sendEditBtn.addEventListener('click', async function() {
             let newText = editContentInput.value.trim(); if (!newText || !editTargetEvent || !currentUserPubkey || !window.nostr) return;
-            try { sendEditBtn.textContent = '> SIGNING...'; let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent); let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; let signedNewEvent = await window.nostr.signEvent(newEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedDelEvent])); sock.send(JSON.stringify(["EVENT", signedNewEvent])); sentCount++; } }); alert(`> EDIT SUCCESS: Updated to ${sentCount} relays!`); let oldCard = document.getElementById(`reply-${editTargetEvent.id}`); if (oldCard) oldCard.remove(); if (eventsCache[editTargetEvent.id]) { delete eventsCache[editTargetEvent.id]; } eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT'; renderEvent(signedNewEvent); } catch (err) { alert('> ERROR: Failed to update event.'); sendEditBtn.textContent = '> UPDATE_EVENT'; }
+            try { sendEditBtn.textContent = '> SIGNING...'; let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent); let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; newEvent = window.NostrNote.withContentTags(newEvent, editTargetEvent); let signedNewEvent = await window.nostr.signEvent(newEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedDelEvent])); sock.send(JSON.stringify(["EVENT", signedNewEvent])); sentCount++; } }); alert(`> EDIT SUCCESS: Updated to ${sentCount} relays!`); let oldCard = document.getElementById(`reply-${editTargetEvent.id}`); if (oldCard) oldCard.remove(); if (eventsCache[editTargetEvent.id]) { delete eventsCache[editTargetEvent.id]; } eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT'; renderEvent(signedNewEvent); } catch (err) { alert('> ERROR: Failed to update event.'); sendEditBtn.textContent = '> UPDATE_EVENT'; }
         });
 
         window.addEventListener('DOMContentLoaded', initRelayStream);

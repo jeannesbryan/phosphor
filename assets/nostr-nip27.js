@@ -264,6 +264,10 @@
                     a.className = 'nostr-ref';
                     a.setAttribute('data-nostr-ref', parts[j].ref.raw);
                     a.textContent = shortLabel(parts[j].ref);
+                    if (parts[j].ref.type === 'profile' && global.NostrNote && global.NostrNote.mentionLabel) {
+                        a.setAttribute('data-mention', parts[j].ref.pubkey);
+                        a.textContent = global.NostrNote.mentionLabel(parts[j].ref.pubkey);
+                    }
                     frag.appendChild(a);
                 } else {
                     frag.appendChild(doc.createTextNode(parts[j].text));

@@ -226,11 +226,11 @@ ok('the feed filter is remembered for `until`',
        truthfully ("nothing older than that") and the reader was told there was
        nothing older while the other button showed more. It must read the list. */
     ok('held posts come from the held list, not from the rendered cards',
-        /function heldProfileEvents\(\) \{\s*return userEventsList\.slice\(\);\s*\}/.test(prof) &&
+        /function heldProfileEvents\(\) \{\s*return userEventsList\.filter\(e => !tabOnlyIds\.has\(e\.id\)\);\s*\}/.test(prof) &&
         !/querySelectorAll\('#user-posts-container \[id\^="post-"\]'\)/.test(prof));
     /* Reveal buffered posts before spending a request. */
     ok('the button reveals buffered posts before asking a relay',
-        /if \(userEventsList\.length > currentDisplayLimit\) \{[\s\S]{0,140}currentDisplayLimit \+= 10;[\s\S]{0,120}return;/.test(prof));
+        /if \(profileTabEvents\(\)\.length > currentDisplayLimit\) \{[\s\S]{0,140}currentDisplayLimit \+= 10;[\s\S]{0,120}return;/.test(prof));
     /* Fetched posts are older than everything on screen, so the render limit
        must grow past them or the click appears to do nothing. */
     ok('the render limit grows when a page of older posts arrives',

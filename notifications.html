@@ -38,7 +38,7 @@
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261227h"></script>
+    <script src="/assets/nostr-note.js?v=20261229a"></script>
     <!-- Notification order: newest first, no matter which relay answers first.
          Without this the page used prepend(), so a like that arrived late sat at
          the bottom under a month-old card. See the note in that file. -->
@@ -47,10 +47,10 @@
          real person showed up as "Node_3B4A". See the note in that file. -->
     <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
-    <script src="/assets/nostr-nip27.js?v=20261116a"></script>
+    <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261225b"></script>
+    <script src="/assets/nostr-auth.js?v=20261229a"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -63,8 +63,13 @@
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
+    <script src="/assets/nostr-toast.js?v=20261229a"></script>
+    <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-notify.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-seen.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261227a"></script>
+    <script src="/assets/nostr-session.js?v=20261229a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
@@ -99,7 +104,18 @@
 
         <div class="mb-4 font-bold fs-3 t-border-bottom pb-2">> NETWORK_NOTIFICATIONS</div>
 
+        <div class="t-tabs-wrapper hidden" id="notifFilters">
+            <div class="t-tabs-header">
+                <button class="t-tab-btn active" data-notif-filter="all" onclick="setNotifFilter('all')">ALL</button>
+                <button class="t-tab-btn" data-notif-filter="mentions" onclick="setNotifFilter('mentions')">REPLIES & MENTIONS</button>
+                <button class="t-tab-btn" data-notif-filter="likes" onclick="setNotifFilter('likes')">LIKES</button>
+                <button class="t-tab-btn" data-notif-filter="reposts" onclick="setNotifFilter('reposts')">REPOSTS</button>
+                <button class="t-tab-btn" data-notif-filter="zaps" onclick="setNotifFilter('zaps')">ZAPS</button>
+            </div>
+        </div>
+
         <section id="notifications-feed">
+            <p id="notifEmptyFilter" class="hidden text-center text-muted">[ No notifications of this type loaded ]</p>
             <div id="unauthMessage" class="text-center text-muted mt-3">[ Authentication required to view notifications ]</div>
             <div id="notifs-container" class="d-flex flex-column gap-3"></div>
             <div class="text-center mt-3">
@@ -278,6 +294,9 @@
             notifsContainer.querySelectorAll('[id^="notif-"]').forEach(el => {
                 let ev = eventsCache[el.id.replace('notif-', '')];
                 if (ev) held.push(ev);
+                /* A group of likes is placed by its newest, but reaches further back. */
+                let group = el.dataset.group && notifGroups ? notifGroups.get(el.dataset.group) : null;
+                if (group) group.events.forEach(g => held.push(g));
             });
             return held;
         }
@@ -332,7 +351,7 @@
                 /* Optional override: an empty array turns profile indexes off. */
                 if (Array.isArray(config.profile_relays)) PROFILE_RELAYS = config.profile_relays.slice();
                 await checkLocalSessions(); updateAuthState();
-                if (currentUserPubkey) { unauthMessage.classList.add('hidden'); loadingText.classList.remove('hidden'); connectMultiRelays(); }
+                if (currentUserPubkey) { document.getElementById('notifFilters').classList.remove('hidden'); markNotifsSeen(); unauthMessage.classList.add('hidden'); loadingText.classList.remove('hidden'); connectMultiRelays(); }
             } catch (e) { alert("> ERROR: Missing config.json"); }
         }
 
@@ -444,7 +463,7 @@
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent || !currentUserPubkey || !window.nostr) return;
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
-            rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
+            rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", signedEvent])); }); alert(`> SUCCESS: Reply/Quote broadcasted!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (err) { alert('> ERROR: Failed to broadcast.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
 
@@ -462,7 +481,7 @@
 
         function subscribeNotifications(socket) {
             let subId = "notifs-" + Math.random().toString(36).substring(2);
-            lastFeedFilter = { "#p": [currentUserPubkey], "kinds": [1, 1111, 6, 7, 16, 20, 21, 22, 34235, 34236] };
+            lastFeedFilter = { "#p": [currentUserPubkey], "kinds": [1, 1111, 6, 7, 16, 9735, 20, 21, 22, 34235, 34236] };
             socket.send(JSON.stringify([ "REQ", subId, Object.assign({}, lastFeedFilter, { "limit": 50 }) ]));
         }
 
@@ -510,10 +529,10 @@
                                 expandFollowingOutboxes();
                                 return;
                             }
-                            if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) { let muted = NostrMute.session.absorb(ev, currentUserPubkey); if (muted.changed) NostrMute.hideRendered(document, eventsCache, ['notif-']); return; }
+                            if (ev.kind === 10000 && ev.pubkey === currentUserPubkey && window.NostrMute) { let muted = NostrMute.session.absorb(ev, currentUserPubkey); if (muted.changed) { dropMutedNotifs(); NostrMute.hideRendered(document, eventsCache, ['notif-']); } return; }
                             if (isExpiredEvent(ev)) return;
                             if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
-                            if (!profileCache[ev.pubkey]) { requestProfileInfo(ev.pubkey); }
+                            if (ev.kind !== 9735 && !profileCache[ev.pubkey]) { requestProfileInfo(ev.pubkey); }
                             if (ev.kind === 0) {
                                 /* One definition of how a profile is parsed and
                                    escaped, in assets/nostr-profile.js. The old
@@ -533,7 +552,13 @@
                                Deliberately no `return`: if that same note is also a
                                real mention for us it should still get its own card. */
                             if (notifTargetAsked[ev.id]) { notifTargetSnippets[ev.id] = ev; fillNotifSnippet(ev.id, ev); }
-                            if (ev.kind === 1 || ev.kind === 6 || ev.kind === 7 || ev.kind === 16 || window.NostrMediaEvent.isMedia(ev)) { eventsCache[ev.id] = ev; renderNotification(ev); }
+                            if (ev.kind === 9735) { acceptZapNotif(ev); return; }
+                            if (ev.kind === 1 || ev.kind === 1111 || ev.kind === 6 || ev.kind === 7 || ev.kind === 16 || window.NostrMediaEvent.isMedia(ev)) {
+                                eventsCache[ev.id] = ev;
+                                /* A note fetched only for its snippet is not a notification. */
+                                if (notifTargetAsked[ev.id] && window.NostrNotify && !NostrNotify.targets(ev, currentUserPubkey)) return;
+                                renderNotification(ev);
+                            }
                         }
                     } catch (err) {}
         }
@@ -578,6 +603,9 @@
         let notifOrderKeys = [];
         function placeNotificationCard(card, ev) {
             if (!window.NostrNotifOrder) { notifsContainer.appendChild(card); return; }
+            /* Read back from the DOM: muted cards are removed and groups move. */
+            notifOrderKeys = Array.from(notifsContainer.children).map(c => Number(c.dataset.time));
+            card.dataset.time = ev.created_at;
             let at = window.NostrNotifOrder.insertIndex(notifOrderKeys, ev.created_at);
             notifOrderKeys.splice(at, 0, Number(ev.created_at));
             notifsContainer.insertBefore(card, notifsContainer.children[at] || null);
@@ -634,22 +662,107 @@
             activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { try { sock.send(req); } catch (e) {} } });
         }
 
+        let notifGroups = window.NostrNotify ? NostrNotify.createGroups() : null;
+        let notifFilter = 'all';
+        let zapsChecked = new Set();
+
+        function markNotifsSeen() {
+            if (window.NostrNotify && currentUserPubkey && document.visibilityState !== 'hidden') NostrNotify.markSeen(localStorage, currentUserPubkey);
+        }
+        document.addEventListener('visibilitychange', markNotifsSeen);
+
+        function applyNotifFilter() {
+            let shown = 0;
+            Array.from(notifsContainer.children).forEach(c => {
+                let on = notifFilter === 'all' || c.dataset.type === notifFilter;
+                c.classList.toggle('hidden', !on);
+                if (on) shown++;
+            });
+            document.getElementById('notifEmptyFilter').classList.toggle('hidden', notifFilter === 'all' || shown > 0);
+        }
+        function setNotifFilter(type) {
+            notifFilter = type;
+            document.querySelectorAll('[data-notif-filter]').forEach(b => b.classList.toggle('active', b.getAttribute('data-notif-filter') === type));
+            applyNotifFilter();
+        }
+
+        /* The sender's name is only shown once their zap request verifies. */
+        function acceptZapNotif(ev) {
+            if (!window.NostrNotify || zapsChecked.has(ev.id)) return;
+            zapsChecked.add(ev.id);
+            let zap = NostrNotify.parseZap(ev);
+            if (!zap || zap.recipient !== currentUserPubkey || zap.sender === currentUserPubkey) return;
+            Promise.all([NostrGuard.verify(ev), NostrGuard.verify(zap.request)]).then(r => {
+                if (!r[0] || !r[1]) return;
+                eventsCache[ev.id] = ev;
+                requestProfileInfo(zap.sender);
+                renderNotification(ev);
+            });
+        }
+
+        function notifActor(ev) { return window.NostrNotify ? NostrNotify.actorOf(ev) : ev.pubkey; }
+        function notifMuted(ev) {
+            if (!window.NostrMute) return false;
+            return NostrMute.session.shouldHide(ev.kind === 9735 ? { id: ev.id, pubkey: notifActor(ev), tags: ev.tags, content: '' } : ev);
+        }
+        function dropMutedNotifs() {
+            Array.from(notifsContainer.children).forEach(c => {
+                let group = c.dataset.group && notifGroups ? notifGroups.get(c.dataset.group) : null;
+                if (group) {
+                    let kept = group.events.filter(e => !notifMuted(e));
+                    if (kept.length === group.events.length && c.parentNode) return;
+                    group.events = kept; group.cardId = null; c.remove();
+                    if (kept.length) drawNotification(kept[0], group);
+                    return;
+                }
+                let ev = eventsCache[c.id.replace('notif-', '')];
+                if (ev && notifMuted(ev)) c.remove();
+            });
+            applyNotifFilter();
+        }
+
+        function groupSummaryHtml(group) {
+            let phrase = NostrNotify.groupPhrase(group.events.length, 'liked your');
+            let names = group.events.slice(0, phrase.shown).map(e => {
+                let info = profileCache[e.pubkey];
+                let name = (info && !info.pending) ? info.name : `Node_${e.pubkey.substring(0, 4).toUpperCase()}`;
+                return `<a href="profile.html?pubkey=${e.pubkey}" class="author-${e.pubkey} font-bold">${escapeHtml(name)}</a>`;
+            });
+            return names.join(phrase.joiner) + phrase.tail;
+        }
+
         function renderNotification(ev) {
             if (document.getElementById(`notif-${ev.id}`)) return;
             if (ev.pubkey === currentUserPubkey) return;
-            if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
+            if (notifMuted(ev)) return;
+            markNotifsSeen();
+            if (ev.kind === 7 && notifGroups) {
+                let key = NostrNotify.likeTarget(ev);
+                if (key) {
+                    let group = notifGroups.add(key, ev);
+                    if (!group) return;
+                    let old = group.cardId && document.getElementById(group.cardId);
+                    if (old) old.remove();
+                    drawNotification(group.events[0], group);
+                    return;
+                }
+            }
+            drawNotification(ev, null);
+        }
 
-            let shortPub = ev.pubkey.substring(0, 4).toUpperCase();
-            let cached = profileCache[ev.pubkey];
-            let info = (cached && !cached.pending) ? cached : { name: `Node_${shortPub}`, handleLine: `@${ev.pubkey.substring(0, 8)}`, picture: null };
+        function drawNotification(ev, group) {
+            let actor = notifActor(ev);
+            let shortPub = actor.substring(0, 4).toUpperCase();
+            let cached = profileCache[actor];
+            let info = (cached && !cached.pending) ? cached : { name: `Node_${shortPub}`, handleLine: `@${actor.substring(0, 8)}`, picture: null };
             let avatarHtml = info.picture ? `<img src="${escapeHtml(info.picture)}" alt="Avatar">` : `[${shortPub}]`;
             let timeStr = timeAgo(ev.created_at);
 
             let badgeText = ""; let contentHtml = ""; let actionButtonsHtml = ""; let cardTargetId = "";
 
-            if (ev.kind === 1 || window.NostrMediaEvent.isMedia(ev)) {
+            if (ev.kind === 1 || ev.kind === 1111 || window.NostrMediaEvent.isMedia(ev)) {
                 let mediaBadge = window.NostrMediaEvent.badge(ev);
-                let badgeType = ev.kind === 1 ? 'REPLY / MENTION' : (mediaBadge + ' MENTION');
+                let badgeType = ev.kind === 1 ? 'REPLY / MENTION' : ev.kind === 1111 ? 'COMMENT' : (mediaBadge + ' MENTION');
                 badgeText = `> INCOMING_TRANSMISSION [ 💬 ${badgeType} ]`;
                 
                 let contentText = window.NostrMediaEvent.isMedia(ev) ? window.NostrMediaEvent.caption(ev) : (ev.content || ""); let mediaHtml = "";
@@ -691,7 +804,9 @@
                     ? window.NostrLike.reactionTarget(ev)
                     : ((ev.tags.filter(t => t[0] === 'e').pop() || [])[1] || "");
                 let reactionTxt = (ev.content === '+' || !ev.content) ? '👍' : escapeHtml(ev.content);
-                contentHtml = `<div class="t-feed-content">${reactionTxt} <span class="fs-small opacity-50">on</span> ${noteTargetHtml(targetEventId)}</div>`;
+                contentHtml = (group && group.events.length > 1)
+                    ? `<div class="t-feed-content">❤️ ${groupSummaryHtml(group)} ${noteTargetHtml(targetEventId)}</div>`
+                    : `<div class="t-feed-content">${reactionTxt} <span class="fs-small opacity-50">on</span> ${noteTargetHtml(targetEventId)}</div>`;
                 actionButtonsHtml = `<button class="t-feed-btn text-success" title="View Raw" onclick="openRawModal('${ev.id}')">[raw]</button>`;
                 cardTargetId = targetEventId;
             }
@@ -704,18 +819,30 @@
                 actionButtonsHtml = `<button class="t-feed-btn text-success" title="View Raw" onclick="openRawModal('${ev.id}')">[raw]</button>`;
                 cardTargetId = targetEventId;
             }
+            else if (ev.kind === 9735) {
+                let zap = NostrNotify.parseZap(ev);
+                badgeText = `> ENERGY_TRANSFER [ ⚡ ZAP · ${zap.sats} sats ]`;
+                contentHtml = `<div class="t-feed-content">⚡ Zapped <strong>${zap.sats} sats</strong> to ${zap.target ? 'your ' + noteTargetHtml(zap.target) : 'your profile'}</div>`
+                    + (zap.comment ? `<div class="t-feed-content mt-2">${escapeHtml(zap.comment)}</div>` : '');
+                actionButtonsHtml = `<button class="t-feed-btn text-success" title="View Raw" onclick="openRawModal('${ev.id}')">[raw]</button>`;
+                cardTargetId = zap.target;
+            }
 
             let card = document.createElement('div');
             card.className = 't-feed-card border-info mb-4';
             card.id = `notif-${ev.id}`;
+            if (window.NostrNotify) card.dataset.type = NostrNotify.typeOf(ev);
+            if (group) { card.dataset.group = group.key; group.cardId = card.id; }
+            if (notifFilter !== 'all' && card.dataset.type !== notifFilter) card.classList.add('hidden');
+            else document.getElementById('notifEmptyFilter').classList.add('hidden');
             card.innerHTML = `
                 <div class="d-flex w-100 gap-3">
-                    <a href="profile.html?pubkey=${ev.pubkey}" class="t-avatar avatar-${ev.pubkey}" style="text-decoration:none; color:inherit; flex-shrink: 0;">${avatarHtml}</a>
+                    <a href="profile.html?pubkey=${actor}" class="t-avatar avatar-${actor}" style="text-decoration:none; color:inherit; flex-shrink: 0;">${avatarHtml}</a>
                     <div class="t-feed-main" style="min-width: 0; flex: 1;">
                         <div class="text-success font-bold fs-small mb-2 t-border-bottom pb-2" style="word-break: break-all;">${badgeText}</div>
                         <div class="t-feed-header">
-                            <a href="profile.html?pubkey=${ev.pubkey}" class="t-feed-author author-${ev.pubkey}">${escapeHtml(info.name)}</a>
-                            <span class="t-feed-meta"><span class="handle-${ev.pubkey}">${info.handleLine || info.handle || `@${ev.pubkey.substring(0, 8)}`}</span> · ${timeStr}</span>
+                            <a href="profile.html?pubkey=${actor}" class="t-feed-author author-${actor}">${escapeHtml(info.name)}</a>
+                            <span class="t-feed-meta"><span class="handle-${actor}">${info.handleLine || info.handle || `@${ev.pubkey.substring(0, 8)}`}</span> · ${timeStr}</span>
                         </div>
                         ${contentHtml}
                         <div class="t-feed-actions mt-2 d-flex flex-wrap gap-2">${actionButtonsHtml}</div>

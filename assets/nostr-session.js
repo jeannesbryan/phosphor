@@ -215,7 +215,7 @@
     ];
     /* Keys that carry the pubkey in their name: drafts are stored per account
        as phosphor_draft_v1:<pubkey>. */
-    var LOGOUT_PREFIXES = ['phosphor_draft_v1:'];
+    var LOGOUT_PREFIXES = ['phosphor_draft_v1:', 'phosphor_notif_seen:'];
     var LOGOUT_SESSION_KEYS = ['phosphor_privkey_temp'];
 
     function prefixedKeys(storage) {
@@ -256,6 +256,7 @@
                 cleared.push(k);
             } catch (e) { failed.push(k); }
         });
+        if (global.NostrCache) { try { global.NostrCache.clear(); } catch (e) {} }
         if (typeof reload === 'function') {
             try { reload(); } catch (e) { /* reload is best effort */ }
         }

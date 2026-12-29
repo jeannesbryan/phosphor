@@ -25,7 +25,7 @@
 (function (global) {
     'use strict';
 
-    var CACHE_NAME = 'phosphor-shell-v10';
+    var CACHE_NAME = 'phosphor-shell-v11';
 
     /* The shell: what must exist for the app to open offline. Kept short on
        purpose. A missing file here fails the whole install, so this list is only
@@ -80,7 +80,16 @@
         './assets/nostr-outbox.js',
         './assets/nostr-search.js',
         './assets/nostr-bunker.js',
-        './assets/nostr-mute.js'
+        './assets/nostr-mute.js',
+        './assets/nostr-toast.js',
+        './assets/nostr-hub.js',
+        './assets/nostr-mention.js',
+        './assets/nostr-seen.js',
+        './assets/nostr-notify.js',
+        './assets/nostr-thread.js',
+        './assets/nostr-profile-tabs.js',
+        './assets/nostr-cache.js',
+        './assets/nostr-feeds.js'
     ];
 
     var ASSET_EXT = /\.(?:js|css|png|jpe?g|svg|ico|woff2?|webp)$/i;

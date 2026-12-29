@@ -783,6 +783,10 @@
         return bech32Encode('nevent', bytes);
     }
 
+    function npubEncode(hex) {
+        return (typeof hex === 'string' && /^[0-9a-f]{64}$/i.test(hex)) ? bech32Encode('npub', hexToBytes(hex.toLowerCase())) : null;
+    }
+
     /* NIP-18 quote: a `q` tag (not an `e` tag, which clients read as a reply) and
        a `nostr:nevent` reference in the text (a bare `nostr:<hex>` is not NIP-21
        and renders as junk elsewhere). */
@@ -832,6 +836,18 @@
         return null;
     }
 
+    /* `@name` once the person is known; the lookup is started here and
+       assets/nostr-mention.js fills in every [data-mention] when it lands. */
+    function mentionLabel(pubkey) {
+        var hub = global.NostrHub;
+        if (hub && hub.people) {
+            var p = hub.people.get(pubkey);
+            if (p && p.name) return '@' + p.name;
+            hub.people.want(pubkey);
+        }
+        return '@' + String(pubkey).substring(0, 8);
+    }
+
     /* Replace every NIP-19 id inside note content (already escaped by the page)
        with an in-page link. One important exception: if the id points at a note
        that is CURRENTLY being drawn as a quote card, its link is dropped —
@@ -848,6 +864,10 @@
             if (decoded && decoded.id && quoteIds.indexOf(decoded.id) !== -1) { removed++; return ''; }
             var shortId = id.substring(0, 10) + '...' + id.substring(id.length - 4);
             var url = nip19PageUrl(id);
+            if (url && decoded && (decoded.type === 'npub' || decoded.type === 'nprofile')) {
+                return '<a href="' + url + '" class="nostr-mention" data-mention="' + decoded.pubkey
+                    + '" title="' + id + '" onclick="event.stopPropagation()">' + escapeHtml(mentionLabel(decoded.pubkey)) + '</a>';
+            }
             if (url) {
                 return '<a href="' + url + '" class="nostr-embed-link" onclick="event.stopPropagation()">[NOSTR: ' + shortId + ']</a>';
             }
@@ -892,9 +912,18 @@
             + '<span class="handle-' + esc(pk) + ' t-quote-handle"></span>'
             + '</span>'
             + '</div>'
-            + (body ? '<div class="t-quote-body">' + esc(body) + (truncated ? '\u2026' : '') + '</div>' : '')
+            + (body ? '<div class="t-quote-body">' + previewHtml(esc(body)) + (truncated ? '\u2026' : '') + '</div>' : '')
             + (img ? '<div class="t-quote-media"><img src="' + esc(img) + '" alt="" loading="lazy"></div>' : '')
             + '</' + tag + '>';
+    }
+
+    /* The preview card is itself a link, so mentions inside it are plain spans. */
+    function previewHtml(escaped) {
+        return escaped.replace(/(?:nostr:)?(n(?:pub|profile)1[a-z0-9]+)/gi, function (match, id) {
+            var d = nip19Decode(id);
+            if (!d || !d.pubkey) return match;
+            return '<span class="nostr-mention" data-mention="' + d.pubkey + '">' + escapeHtml(mentionLabel(d.pubkey)) + '</span>';
+        });
     }
 
     /* The first image inside the note content, if any. Used only for the quote
@@ -1123,7 +1152,10 @@
                         /* The hinted relay is a stranger's choice, so the note it
                            returns must carry a valid signature for that id. */
                         if (guard && !guard.isEvent(found)) return;
-                        var accept = function () { global.clearTimeout(timer); finish(found); };
+                        var accept = function () {
+                            if (global.NostrSeen) global.NostrSeen.record(found.id, url);
+                            global.clearTimeout(timer); finish(found);
+                        };
                         if (guard) {
                             verifying++;
                             guard.verify(found).then(function (ok) { verifying--; if (ok) accept(); else maybeGiveUp(); });
@@ -1265,9 +1297,69 @@
         });
     }
 
+    /* The `t` and `p` tags a piece of text implies. URLs are skipped, so
+       neither `page#anchor` nor `njump.me/npub1…` becomes a tag. */
+    function contentTags(text) {
+        var src = String(text == null ? '' : text).replace(/https?:\/\/\S+/gi, ' ');
+        var out = [];
+        var seen = {};
+        var add = function (k, v) {
+            if (seen[k + ':' + v] || out.length >= 50) return;
+            seen[k + ':' + v] = true;
+            out.push([k, v]);
+        };
+        src.replace(/(^|[^A-Za-z0-9_\/&])#([A-Za-z0-9_]+)/g, function (all, lead, tag) {
+            if (tag.length <= 64) add('t', tag.toLowerCase());
+            return all;
+        });
+        src.replace(/(?:nostr:)?(n(?:pub|profile)1[a-z0-9]+)/gi, function (all, id) {
+            var d = nip19Decode(id);
+            if (d && d.pubkey) add('p', d.pubkey);
+            return all;
+        });
+        return out;
+    }
+
+    /* Add the tags implied by the event's text, keeping what is already there.
+       `previous` is the event being edited: tags that came from its old text
+       and are gone from the new one are dropped. */
+    function withContentTags(ev, previous) {
+        if (!ev || (ev.kind !== 1 && ev.kind !== 1111)) return ev;
+        if (global.NostrMention && typeof global.NostrMention.expand === 'function') ev.content = global.NostrMention.expand(ev.content);
+        var key = function (t) { return t[0] + ':' + (t[0] === 't' ? String(t[1]).toLowerCase() : t[1]); };
+        var wanted = contentTags(ev.content);
+        var want = {};
+        wanted.forEach(function (t) { want[key(t)] = true; });
+        var stale = {};
+        if (previous) {
+            var keep = {};
+            (previous.tags || []).forEach(function (t) {
+                if (t[0] === 'e' && t[4]) keep['p:' + t[4]] = true;
+                if (t[0] === 'q' && t[3]) keep['p:' + t[3]] = true;
+            });
+            var reply = isReply(previous) || previous.kind === 1111;
+            contentTags(previous.content).forEach(function (t) {
+                if (want[key(t)] || keep[key(t)] || (reply && t[0] === 'p')) return;
+                stale[key(t)] = true;
+            });
+        }
+        var have = {};
+        var tags = (ev.tags || []).filter(function (t) {
+            if (!Array.isArray(t) || (t[0] !== 't' && t[0] !== 'p')) return true;
+            if (stale[key(t)]) return false;
+            have[key(t)] = true;
+            return true;
+        });
+        wanted.forEach(function (t) { if (!have[key(t)]) tags.push(t); });
+        ev.tags = tags;
+        return ev;
+    }
+
     function hashtagChips(ev) {
         var tags = (ev && Array.isArray(ev.tags)) ? ev.tags : [];
         var seen = {};
+        /* A hashtag already linked inside a note's text needs no second copy. */
+        if (ev && ev.kind === 1) contentTags(ev.content).forEach(function (t) { if (t[0] === 't') seen[t[1]] = true; });
         var html = [];
         for (var i = 0; i < tags.length; i++) {
             var t = tags[i];
@@ -1376,6 +1468,8 @@
         '.t-custom-emoji{height:1.2em;width:auto;vertical-align:-0.2em;margin:0 1px;}',
         '.t-hashtag{color:var(--t-green);text-decoration:none;}',
         '.t-hashtag:hover{text-decoration:underline;}',
+        '.nostr-mention{color:var(--t-green);font-weight:bold;text-decoration:none;}',
+        'a.nostr-mention:hover{text-decoration:underline;}',
         '.t-hashtag-row{margin-top:8px;font-size:0.85em;opacity:0.85;}',
         '.t-reply-label{font-size:0.78em;opacity:0.7;margin:8px 0 0;letter-spacing:0.04em;}',
         '.t-reply-holder .t-quote-card{margin-top:6px;}'
@@ -1410,6 +1504,10 @@
         quoteTargets: quoteTargets,
         nip19Decode: nip19Decode,
         neventEncode: neventEncode,
+        npubEncode: npubEncode,
+        contentTags: contentTags,
+        withContentTags: withContentTags,
+        mentionLabel: mentionLabel,
         buildQuote: buildQuote,
         nip19PageUrl: nip19PageUrl,
         notePageUrl: notePageUrl,

@@ -7,16 +7,17 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 ## 🚀 Key Features
 *   **Minimalist Timeline:** Fetch Text Note feeds (NIP-01) in real-time without lag.
 *   **Timeline Tabs & Full-Text Search (NIP-50):** Toggle seamlessly between a curated Following timeline (instantly filtered via lightweight CSS selectors based on your Kind 3 follow list), a live Global stream, and a dedicated **SEARCH** tab that queries NIP-50 search relays across notes, long-form articles, and profiles in descending relevance order (supporting `"exact phrases"`, `domain:`, `language:`, and `nsfw:false`). Single-relay search is also built into `relay.html`, with client-side precision filtering when the explored relay does not advertise NIP-50 in NIP-11.
-*   **Aggressive Local Caching:** Utilizes IndexedDB to cache user profiles locally, drastically reducing redundant relay queries and providing instant timeline rendering.
+*   **Aggressive Local Caching:** Utilizes IndexedDB to cache user profiles locally, drastically reducing redundant relay queries. The newest 60 posts of the following and global feeds are cached too (`assets/nostr-cache.js`), so the timeline appears at once and can still be read offline. Logging out clears that cache.
 *   **Proof of Work (NIP-13):** Native support for adjusting computational difficulty (up to Level 16) directly from the composer to prevent network spam, utilizing an asynchronous event loop that doesn't freeze your browser.
-*   **Notifications & Mentions:** Dedicated hub to monitor network signals, replies, mentions, reposts, and telemetry reactions targeting your node.
+*   **Notifications & Mentions:** Dedicated hub to monitor replies, comments, mentions, reposts, reactions and incoming zaps targeting your node. Likes on the same note are grouped, the list can be filtered by type, and the menu shows how many are unread.
+*   **@Mentions & Automatic Tags:** Mentions render as `@name`. Typing `@` in a composer suggests accounts, followed ones first. Published notes get `t` tags for their hashtags and `p` tags for the people they mention.
 *   **Standard Bookmarks (NIP-51):** Publishes bookmarks to standard replaceable `kind: 10003` (`e` tags for notes and `a` tags for `30023` long-form articles) for cross-client interoperability with Amethyst, Damus, Primal, and Coracle, while transparently reading and migrating legacy `kind: 30003` (`d="bookmark"`) sets without losing relay hints or NIP-44 encrypted `.content`.
 *   **Versatile Authentication:** Supports NIP-07 browser extensions (nos2x, Alby), Secure Encrypted Keys (NIP-49 / ncryptsec), NIP-46 Remote Signers (Bunker URI), and Raw Private Keys (nsec/hex) using an internal client-side signer powered by `nostr-tools`.
 *   **Quoted Notes (NIP-18):** A note that quotes another one shows the quoted note as a compact card. The quoted note is fetched from the relay named in its `q` tag, which is often not one of your own relays.
 *   **GitHub Link Cards:** A link to a repository or file on github.com renders a small card with the repo name, description, stars, language and file path. Cached locally for 6 hours; if the API is unreachable or rate-limited, the link simply stays a link.
 *   **Open Graph Link Cards:** A news or article URL renders a card with the page title, site name, description and image. The browser cannot read those pages itself (they send no CORS header), so a Pages Function at `/og` fetches the HTML and returns only the preview fields. If the preview is missing, the original link stays.
-*   **Clean Timeline (NIP-10):** Replies stay out of the timeline and live in threads, where a note shows its replies. Quote posts are not affected — only notes that point at a parent with an `e` tag are held back. Reply counters still count every reply that arrives.
-*   **Profile Replies:** A profile feed also shows that author's kind 1 replies. Each reply card draws the parent note above the reply text (`> REPLYING TO`), fetching the parent from the relay hint on the `e` tag when it is not on the connected relays.
+*   **Clean Timeline (NIP-10):** Replies stay out of the timeline and live in threads. A thread page shows the earlier notes of the conversation above the opened note and its replies nested below. Quote posts are not affected — only notes that point at a parent with an `e` tag are held back. Reply counters still count every reply that arrives.
+*   **Profile Tabs:** A profile feed is split into Notes, Replies, Media and Articles, and a `FOLLOWS YOU` badge marks authors who follow you. Each reply card draws the parent note above the reply text (`> REPLYING TO`), fetching the parent from the relay hint on the `e` tag when it is not on the connected relays.
 *   **Long Form Article (NIP-23):** Read and author Markdown articles directly from the Nostr network with a built-in clean editor.
 *   **Dynamic Configuration:** Multi-relay lists and Blossom servers are easily managed externally via a `config.json` file.
 *   **Event Deletion & Editing:** Full support for updating addressable Long-form content (`30000–39999` per NIP-01) and editing regular Notes via Event Deletion signals (NIP-09).
@@ -25,7 +26,7 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **NIP-19 Entity Support:** Automatically parses Nostr links (naddr, npub, note, nevent) into interactive embeds.
 *   **Media Metadata (NIP-92):** Uploaded files carry an `imeta` tag describing what the extension cannot — MIME type, sha256, size and image dimensions. Incoming notes are read the same way: the declared `alt` replaces the generic "Media" label (so screen readers say something useful), a dead host falls back to the mirrors named in the event, and a video shows its declared poster frame.
 *   **Reporting (NIP-56):** Any note on the timeline or in a thread can be reported as kind 1984 with one of the spec's reasons (nudity, malware, profanity, illegal, spam, impersonation, other). A report is always an explicit action: nothing is filed without the user pressing send, and no reason is preselected. Phosphor does **not** hide or blur content because people filed reports — a report costs one event, so treating it as a moderation signal would hand a griefing tool to whoever is most motivated. Reports you filed are remembered (and read back from the relays) so the same item is not reported twice, on any device.
-*   **Comments (NIP-22):** Thread pages also read kind 1111 comments, which scope themselves to a root item with uppercase tags (`E`/`K`/`P`/`A`) and to the item being answered with lowercase ones (`e`/`k`/`p`/`a`). They are labelled `COMMENT` so they are not confused with NIP-10 replies, and like any reply only direct responses are listed — a reply to a comment is read on that comment's own page. Comments never appear in the main timeline or a profile feed, because they answer something rather than stand alone.
+*   **Comments (NIP-22):** Thread pages also read kind 1111 comments, which scope themselves to a root item with uppercase tags (`E`/`K`/`P`/`A`) and to the item being answered with lowercase ones (`e`/`k`/`p`/`a`). They are labelled `COMMENT` so they are not confused with NIP-10 replies, and nest in the thread like any reply. Comments never appear in the main timeline or a profile feed, because they answer something rather than stand alone.
 *   **Event Counts (NIP-45):** The reply, repost and like counters on every card come from the relay's `COUNT` verb instead of downloading the events behind them. Measured on ten ordinary notes, that took the metrics traffic from 176 KB to 43 KB — the rest is zap events, which still have to be read because a count cannot sum sats. Relays that do not implement `COUNT` are detected and fall back to the old query automatically, and counts from different relays are never summed (they are overlapping views of the same events); the highest is shown and marked with a tooltip when the relays disagree.
 *   **Ephemeral Events (NIP-40):** Supports 24-hour expiring Pulse stories with live expiration timers.
 *   **Client Tags parsing:** Identifies the client source used to broadcast an event (e.g., `via Jumble`, `via YakiHonne`, `via Phosphor`).
@@ -37,7 +38,10 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Multi-Relay Connection:** Pull and broadcast data across multiple relays independently and simultaneously.
 *   **Targeted Relay Explorer:** Click on any verified NIP-05 domain on a user's profile to instantly open a dedicated timeline isolated to that specific node/instance.
 *   **Mute / Block List (NIP-51):** Kind 10000 mute lists hide matching pubkeys, words, hashtags and threads on the timeline, profile, relay explorer, bookmarks, notifications, threads and hashtag pages. Words and hashtags can be added from your own profile.
-*   **Hashtag Feeds:** `#tags` in notes and `t` tags on articles link to `hashtag.html?t=…`, which asks relays for kind 1 notes and kind 30023 articles carrying that tag.
+*   **Hashtag Feeds:** `#tags` in notes and `t` tags on articles link to `hashtag.html?t=…`, which asks relays for kind 1 notes and kind 30023 articles carrying that tag. `[FOLLOW]` there adds the tag to your kind 10015 interest list.
+*   **Custom Feeds (NIP-51):** The FEEDS tab on the timeline shows follow sets (kind 30000) and followed hashtags (kind 10015), and can create and edit them. Only public entries are read; encrypted private entries are preserved on every edit.
+*   **Seen on Relays:** `[relays]` on a card lists which relays hold that event. `[REBROADCAST]` verifies the signature and sends the same event to your own relays.
+*   **Toasts:** Notices appear as non-blocking terminal-style toasts.
 *   **Pinned Notes (NIP-51):** A profile shows the author's kind 10001 pin list above the feed. On your own profile, `[pin]` / `[unpin]` edits that list.
 *   **Custom Emoji and User Status (NIP-30, NIP-38):** `:shortcode:` images declared by an event are rendered in note text and on profile names/bios. Kind 30315 statuses appear under the profile name; your own profile can set or clear a `general` status.
 *   **Bunker Signing (NIP-46):** Pasting a `bunker://` URI now connects to the remote signer, calls `get_public_key`, and installs a signer so posts, likes, zaps and lists can be signed without copying the user secret into the browser.
@@ -86,9 +90,9 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 37 files, 3689 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 38 files, 3795 assertions
 
-node tests/nostr-guard.test.mjs         # 358 assertions
+node tests/nostr-guard.test.mjs         # 367 assertions
 node tests/nostr-note.test.mjs          # 265 assertions
 node tests/nostr-session.test.mjs       # 176 assertions
 node tests/nostr-profile.test.mjs       # 206 assertions
@@ -103,6 +107,7 @@ node tests/nostr-auth.test.mjs          # 114 assertions
 node tests/nostr-pulse-event.test.mjs   # 112 assertions
 node tests/nostr-login.test.mjs         # 114 assertions
 node tests/blossom-auth.test.mjs        # 100 assertions
+node tests/nostr-features.test.mjs      # 97 assertions
 node tests/nostr-paginate.test.mjs      # 96 assertions
 node tests/nostr-relay.test.mjs         # 94 assertions
 node tests/nostr-comment.test.mjs       # 82 assertions
@@ -126,6 +131,9 @@ node tests/nostr-bunker.test.mjs        # 13 assertions
 node tests/nostr-mute.test.mjs          # 13 assertions
 node tests/nostr-notif-order.test.mjs   # 29 assertions
 ```
+
+`tests/nostr-features.test.mjs` covers toasts, mentions, content tags, seen-on
+relays, full threads, profile tabs, notifications, the feed cache and custom feeds.
 
 `tests/nostr-guard.test.mjs` covers the checks every incoming event goes
 through before a page trusts it. It checks the event shape and signature, and
@@ -192,10 +200,9 @@ assembler: which blocks get packed into a grid, which stay full width, and why
 the original order inside a note is preserved.
 
 `tests/reply-thread.test.mjs` guards a navigation rule, not a rendering one:
-replies are shown one level deep only, so the `[r]` button on a reply card
-must open that reply's own thread page (`thread.html?id=…`) instead of pulling
-focus back into the composer of the current page — otherwise the replies to a
-reply are unreachable. The test slices the actions bar of the main post
+the `[r]` button on a reply card must open that reply's own thread page
+(`thread.html?id=…`) instead of pulling focus back into the composer of the
+current page, which would answer the main post. The test slices the actions bar of the main post
 (`mt-4`) and of a reply card (`mt-3`) and asserts that only the main post still
 calls `focus()`. Mutation-checked: putting the old handler back on a reply card
 fails four assertions.

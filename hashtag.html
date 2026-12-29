@@ -31,15 +31,20 @@
     <script src="/assets/nostr-embed.js?v=20261227c"></script>
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
-    <script src="/assets/nostr-note.js?v=20261227h"></script>
+    <script src="/assets/nostr-note.js?v=20261229a"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <script src="/assets/nostr-profile.js?v=20261227e"></script>
-    <script src="/assets/nostr-nip27.js?v=20261116a"></script>
-    <script src="/assets/nostr-auth.js?v=20261225b"></script>
+    <script src="/assets/nostr-nip27.js?v=20261229a"></script>
+    <script src="/assets/nostr-auth.js?v=20261229a"></script>
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
-    <script src="/assets/nostr-session.js?v=20261227a"></script>
+    <script src="/assets/nostr-toast.js?v=20261229a"></script>
+    <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-notify.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-feeds.js?v=20261229a"></script>
+    <script src="/assets/nostr-session.js?v=20261229a"></script>
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <script src="/assets/nostr-login.js?v=20261227a"></script>
     <script src="/assets/nostr-bunker.js?v=20261227a"></script>
@@ -73,7 +78,7 @@
         <div class="mb-3"><a href="index.html" class="text-muted" style="text-decoration: none;">&lt;-- [ BACK TO FEED ]</a></div>
         <div class="border-dashed p-3 mb-4 bg-surface">
             <div class="text-muted fs-small mb-2">> HASHTAG_FEED</div>
-            <div class="font-bold fs-4 text-success" id="hashtagTitle">#...</div>
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2"><div class="font-bold fs-4 text-success" id="hashtagTitle">#...</div><div id="hashtagFollow"></div></div>
         </div>
         <div class="d-flex flex-column gap-3" id="feedContainer">
             <p class="text-muted text-center">[ Waiting for relay transmission... ]</p>
@@ -199,7 +204,7 @@
             card.innerHTML = `
                 <div class="t-feed-main">
                     <div class="t-feed-header">
-                        <a href="profile.html?pubkey=${ev.pubkey}" class="t-feed-author text-success font-bold">${escapeHtml(info.name)}</a>
+                        <a href="profile.html?pubkey=${ev.pubkey}" class="t-feed-author text-success font-bold author-${ev.pubkey}">${escapeHtml(info.name)}</a>
                         <span class="t-feed-meta">${escapeHtml(info.handle)} · ${escapeHtml(timeAgo(ev.created_at))}</span>
                     </div>
                     <div class="t-feed-content">${content}</div>
@@ -337,6 +342,7 @@
                 await checkLocalSessions();
                 updateAuthState();
                 connectRelays();
+                if (currentUserPubkey && window.NostrFeeds) NostrFeeds.mountHashtagToggle(document.getElementById('hashtagFollow'), hashtag, currentUserPubkey);
             } catch (e) { alert('> ERROR: Missing config.json'); }
         }
 

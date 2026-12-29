@@ -43,7 +43,7 @@
     <script src="/assets/nostr-report.js?v=20261017i"></script>
     <!-- Note structure rules: which notes are replies (NIP-10), which quote
          (NIP-18), and the GitHub link preview card. -->
-    <script src="/assets/nostr-note.js?v=20261227h"></script>
+    <script src="/assets/nostr-note.js?v=20261229a"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -57,16 +57,22 @@
          real person shows up as "Node_3B4A". Rules live in that file. -->
     <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
-    <script src="/assets/nostr-nip27.js?v=20261116a"></script>
+    <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261225b"></script>
+    <script src="/assets/nostr-auth.js?v=20261229a"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
+    <script src="/assets/nostr-toast.js?v=20261229a"></script>
+    <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-notify.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-seen.js?v=20261229a"></script>
+    <script src="/assets/nostr-thread.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261227a"></script>
+    <script src="/assets/nostr-session.js?v=20261229a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
@@ -99,6 +105,7 @@
 
         <div class="mb-3"><a href="#" onclick="history.back(); return false;" class="text-muted" style="text-decoration: none;" title="Go back">&lt;-- [ BACK ]</a></div>
 
+        <div id="ancestorsContainer" class="ph-ancestors"></div>
         <div id="mainPostContainer"><p class="text-muted text-center">[ Loading main post from relays... ]</p></div>
         <div class="t-border-bottom my-4 opacity-50"></div>
 
@@ -292,8 +299,8 @@
                         outbox: outboxRouter,
                         sockets: activeSockets,
                         onOpen: function (sock) {
-                            sock.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
-                            sock.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }]));
+                            sock.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
+                            sock.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }])); subscribeThreadTree(sock);
                         },
                         onMessage: handleThreadRelayMessage
                     });
@@ -680,8 +687,8 @@
                         onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
                         onOpen: function (sock) {
                             if (profileResolver) profileResolver.flush();
-                            sock.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
-                            sock.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }]));
+                            sock.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
+                            sock.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }])); subscribeThreadTree(sock);
                         },
                         onMessage: handleThreadRelayMessage
                     });
@@ -709,7 +716,7 @@
                     if (isExpiredEvent(ev)) return;
                     if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage);
                     if (ev.kind === 10002 && outboxRouter) outboxRouter.absorb(ev, { allowLocal: ev.pubkey === currentUserPubkey });
-                    if (ev.kind === 5) { NostrGuard.deletableIds(ev, id => eventsCache[id]).forEach(id => { let oldCard = document.getElementById(`reply-${id}`); if (oldCard) oldCard.remove(); delete eventsCache[id]; }); return; }
+                    if (ev.kind === 5) { NostrGuard.deletableIds(ev, id => eventsCache[id]).forEach(id => { let oldCard = document.getElementById(`branch-${id}`) || document.getElementById(`reply-${id}`); if (oldCard) oldCard.remove(); delete eventsCache[id]; }); return; }
                     if (ev.kind === 1984 && currentUserPubkey && ev.pubkey === currentUserPubkey) {
                         if (window.NostrReport) { window.NostrReport.absorbOwn([ev], currentUserPubkey); window.NostrReport.save(localStorage); updateReportButtons(); }
                         return;
@@ -722,9 +729,35 @@
                     }
                     if (isPostKind) { if (!profileCache[ev.pubkey]) { requestProfileInfo(ev.pubkey); } }
                     if (ev.kind === 1 || ev.kind === 6 || ev.kind === 7 || ev.kind === 16 || ev.kind === 9735) { let eTags = ev.tags.filter(t => t[0] === 'e').map(t => t[1]); eTags.forEach(targetId => { initMetrics(targetId); if (!metricsCache[targetId].processed.has(ev.id)) { metricsCache[targetId].processed.add(ev.id); if (ev.kind === 1 && !(window.NostrCount && window.NostrCount.isCountSourced(targetId,'replies'))) metricsCache[targetId].replies++; if ((ev.kind === 6 || ev.kind === 16) && !(window.NostrCount && window.NostrCount.isCountSourced(targetId,'reposts'))) metricsCache[targetId].reposts++; if (ev.kind === 7 && !(window.NostrCount && window.NostrCount.isCountSourced(targetId,'likes'))) metricsCache[targetId].likes++; if (ev.kind === 9735) metricsCache[targetId].zapSats += zapSatsFromEvent(ev); updateMetricsUI(targetId); } }); }
-                    if (isPostKind) { if (ev.id === postId) { parentEvent = ev; renderMainPost(ev); expandThreadAuthorRelays(ev.pubkey); } else { renderReply(ev); } }
+                    if (isPostKind) { if (ev.id === postId) { parentEvent = ev; renderMainPost(ev); expandThreadAuthorRelays(ev.pubkey); loadFullThread(ev); } else { renderReply(ev); } }
                 }
             } catch (err) {}
+        }
+
+        /* The whole conversation: ancestors above the note, nested replies below. */
+        let threadTree = window.NostrThread ? NostrThread.createTree(postId) : null;
+        let threadTreeFor = null;
+        function subscribeThreadTree(sock) {
+            if (!threadTree || !parentEvent || !sock || sock.readyState !== WebSocket.OPEN) return;
+            try { sock.send(JSON.stringify(["REQ", "thread-tree"].concat(NostrThread.descendantFilters(parentEvent)))); } catch (e) {}
+        }
+        function loadFullThread(ev) {
+            if (!threadTree || threadTreeFor === ev.id) return;
+            threadTreeFor = ev.id;
+            activeSockets.forEach(subscribeThreadTree);
+            if (!NostrThread.parentRef(ev)) return;
+            let box = document.getElementById('ancestorsContainer');
+            box.innerHTML = '<div class="fs-small text-muted mb-2">[ loading earlier notes in this thread... ]</div>';
+            NostrThread.ancestors(ev, (id, relay) => eventsCache[id] || NostrNote.fetchEventById(id, 8000, relay ? [relay] : null)).then(res => {
+                let parts = res.chain.map(a => {
+                    eventsCache[a.id] = a;
+                    if (window.NostrMute && NostrMute.session.shouldHide(a)) return '<div class="ph-ancestor-gap">[ muted note ]</div>';
+                    return NostrNote.quoteCardHtml(a, { limit: 600 });
+                });
+                if (res.missing) parts.splice(res.gapAt || 0, 0, `<a class="ph-ancestor-gap" href="thread.html?id=${res.missing}">[ an earlier note is not on the connected relays ]</a>`);
+                box.innerHTML = parts.join('');
+                res.chain.forEach(a => { if (profileCache[a.pubkey]) updatePostUI(a.pubkey); else requestProfileInfo(a.pubkey); });
+            });
         }
 
         function initThread() {
@@ -735,8 +768,8 @@
                 socket.onopen = function() {
                     if (profileResolver) profileResolver.flush();
                     relayPool.markOnline(url);
-                    socket.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
-                    socket.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }]));
+                    socket.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
+                    socket.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }])); subscribeThreadTree(socket);
                     if (currentUserPubkey) { socket.send(JSON.stringify(["REQ", "my-bookmarks-" + Math.random(), { "kinds": [10003, 30003], "authors": [currentUserPubkey] }])); socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }])); socket.send(JSON.stringify(["REQ", "my-mute-" + Math.random(), { "kinds": [10000], "authors": [currentUserPubkey], "limit": 1 }])); socket.send(JSON.stringify(["REQ", "my-contacts-" + Math.random(), { "kinds": [3], "authors": [currentUserPubkey], "limit": 1 }])); }
                 };
                 socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); };
@@ -777,8 +810,8 @@
                         onAuthResult: (r, u) => { (window.__authResults = window.__authResults || []).push({ relay: u, sent: r.sent, reason: r.reason }); },
                         onOpen: function (sock) {
                             if (profileResolver) profileResolver.flush();
-                            sock.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
-                            sock.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }]));
+                            sock.send(JSON.stringify(["REQ", "main-post", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "ids": [postId] }]));
+                            sock.send(JSON.stringify(["REQ", "replies", { "kinds": [1, 1111, 20, 21, 22, 34235, 34236, 1301, 30311, 33400], "#e": [postId] }])); subscribeThreadTree(sock);
                         },
                         onMessage: handleThreadRelayMessage
                     });
@@ -796,7 +829,7 @@
                 if (t[0] === "expiration") { hasExpiration = true; expTimeStr = window.NostrPulseEvent ? NostrPulseEvent.expiryLabel(ev) : "Expired"; }
                 if (t[0] === "title") actTitle = t[1];
                 if (t[0] === "activity_type" || t[0] === "activity") { isSportActivity = true; actType = t[1]; }
-                if (t[0] === "t" && ["run", "running", "cycling", "peleton", "hiking", "sport"].includes(t[1].toLowerCase())) { isSportActivity = true; }
+                
                 if (t[0] === "distance") { actDist = t[1]; if(t[2]) actDistUnit = t[2]; }
                 if (t[0] === "duration") actDur = t[1];
                 if (t[0] === "elevation_gain") { actEle = t[1]; if(t[2]) actEleUnit = t[2]; }
@@ -935,19 +968,20 @@
             if (window.NostrNote) {
                 // Machine / empty notes are not drawn.
                 if (window.NostrNote.shouldHideNote(ev)) return;
-                // LEVEL-ONE responses ONLY, under either threading standard:
+                // Both threading standards:
                 //   kind 1    NIP-10 markers     -> assets/nostr-note.js
                 //   kind 1111 NIP-22 K/k casing  -> assets/nostr-comment.js
-                // A reply to a reply is hidden, so this list is purely what
-                // answers THIS note.
-                if (window.NostrComment && window.NostrComment.isComment(ev)) {
-                    if (!window.NostrComment.isDirectComment(ev, postId)) return;
-                } else if (!window.NostrNote.isDirectReply(ev, postId)) {
-                    return;
-                }
+                // Direct replies sit on top; deeper ones nest under their parent
+                // (assets/nostr-thread.js).
+                let direct = (window.NostrComment && window.NostrComment.isComment(ev))
+                    ? window.NostrComment.isDirectComment(ev, postId)
+                    : window.NostrNote.isDirectReply(ev, postId);
+                if (!threadTree && !direct) return;
             }
-            if (repliesContainer.querySelector('p')) { repliesContainer.innerHTML = ''; }
             if (document.getElementById(`reply-${ev.id}`)) return;
+            let spot = threadTree ? threadTree.place(ev) : null;
+            if (threadTree && !spot) return;
+            if (repliesContainer.querySelector(':scope > p')) { repliesContainer.innerHTML = ''; }
             initMetrics(ev.id); requestMetrics(ev.id);
 
             let shortPub = ev.pubkey.substring(0, 4).toUpperCase(); let info = profileCache[ev.pubkey]; if (!info || info.pending) { info = { name: `Node_${shortPub}`, handleLine: `@${ev.pubkey.substring(0, 8)}`, picture: null }; }
@@ -1032,16 +1066,16 @@
                     </div>
                 </div>
             `;
-            repliesContainer.appendChild(card);
+            if (spot) NostrThread.mount(document, repliesContainer, card, ev, spot); else repliesContainer.appendChild(card);
             if (window.NostrNip27) window.NostrNip27.upgrade(card);
             attachNoteExtras(card, ev);
             injectZapControls(card, ev);
             updateMetricsUI(ev.id);
+            if (spot) threadTree.release(ev.id).forEach(renderReply);
         }
 
-        // Replies are rendered one level deep only, so the [r] button on a reply
-        // card must open that reply's own thread instead of focusing the composer
-        // here. There the user can read the replies to that reply and answer them.
+        // The composer on this page answers the main post, so the [r] button on a
+        // reply card opens that reply's own thread, where it can be answered.
         function openReplyThread(id) {
             window.location.href = 'thread.html?id=' + id;
         }
@@ -1053,7 +1087,7 @@
             let reply = (parentEvent && parentEvent.id === postId) ? window.NostrNote.buildReply(parentEvent, RELAYS, currentUserPubkey) : null;
             if (!reply) { alert('> ERROR: The post is not loaded yet, or cannot be replied to.'); return; }
             let rawEvent = { kind: reply.kind, created_at: Math.floor(Date.now() / 1000), tags: reply.tags, content: replyText, pubkey: currentUserPubkey };
-            rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
+            rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendReplyBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> SUCCESS: Sent to ${sentCount} relays!`); replyContentInput.value = ''; sendReplyBtn.textContent = '> POST_REPLY'; eventsCache[signedEvent.id] = signedEvent; renderReply(signedEvent); } catch (err) { alert('> ERROR: Failed to broadcast.'); sendReplyBtn.textContent = '> POST_REPLY'; }
         });
 
@@ -1061,7 +1095,7 @@
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent) return; if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
-            rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
+            rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; eventsCache[signedEvent.id] = signedEvent; renderReply(signedEvent); } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
         
@@ -1069,10 +1103,10 @@
             let newText = editContentInput.value.trim(); if (!newText) { alert('> ERROR: Message is empty!'); return; } if (!editTargetEvent || !currentUserPubkey || !window.nostr) return;
             try {
                 sendEditBtn.textContent = '> SIGNING...'; let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent);
-                let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; let signedNewEvent = await window.nostr.signEvent(newEvent);
+                let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; newEvent = window.NostrNote.withContentTags(newEvent, editTargetEvent); let signedNewEvent = await window.nostr.signEvent(newEvent);
                 let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedDelEvent])); sock.send(JSON.stringify(["EVENT", signedNewEvent])); sentCount++; } });
                 alert(`> EDIT SUCCESS: Updated to ${sentCount} relays!`);
-                let oldCard = document.getElementById(`reply-${editTargetEvent.id}`) || (parentEvent && parentEvent.id === editTargetEvent.id ? mainPostContainer : null); if (oldCard && oldCard !== mainPostContainer) oldCard.remove(); if (eventsCache[editTargetEvent.id]) delete eventsCache[editTargetEvent.id]; eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT';
+                let oldCard = document.getElementById(`branch-${editTargetEvent.id}`) || document.getElementById(`reply-${editTargetEvent.id}`) || (parentEvent && parentEvent.id === editTargetEvent.id ? mainPostContainer : null); if (oldCard && oldCard !== mainPostContainer) oldCard.remove(); if (eventsCache[editTargetEvent.id]) delete eventsCache[editTargetEvent.id]; eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT';
                 if (parentEvent && parentEvent.id === editTargetEvent.id) { parentEvent = signedNewEvent; renderMainPost(signedNewEvent); } else { renderReply(signedNewEvent); }
             } catch (err) { alert('> ERROR: Failed to update event.'); sendEditBtn.textContent = '> UPDATE_EVENT'; }
         });

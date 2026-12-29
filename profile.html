@@ -44,7 +44,7 @@
     <script src="/assets/nostr-media-event.js?v=20261225b"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261227h"></script>
+    <script src="/assets/nostr-note.js?v=20261229a"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
     <!-- NIP-05 identity verification: a check mark only after the domain really proves the pubkey. -->
     <script src="/assets/nostr-nip05.js?v=20261017i"></script>
@@ -58,16 +58,22 @@
          real person shows up as "Node_3B4A". Rules live in that file. -->
     <script src="/assets/nostr-profile.js?v=20261227e"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
-    <script src="/assets/nostr-nip27.js?v=20261116a"></script>
+    <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
          auth-only relays work. Signing goes through window.nostr. -->
-    <script src="/assets/nostr-auth.js?v=20261225b"></script>
+    <script src="/assets/nostr-auth.js?v=20261229a"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
     <script src="/assets/nostr-guard.js?v=20261227c"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
+    <script src="/assets/nostr-toast.js?v=20261229a"></script>
+    <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-notify.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-seen.js?v=20261229a"></script>
+    <script src="/assets/nostr-profile-tabs.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261227a"></script>
+    <script src="/assets/nostr-session.js?v=20261229a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
@@ -113,6 +119,7 @@
                 <div style="min-width: 0; flex: 1;">
                     <h2 id="profileName" class="m-0 text-break">User Name</h2>
                     <div class="text-muted fs-small mt-1 text-break" id="profileHandle">@handle</div>
+                    <div class="t-badge mt-1 hidden" id="followsYouBadge">FOLLOWS YOU</div>
                     <div class="fs-small mt-1 text-break hidden" id="profileStatus"></div>
                     <div class="fs-small mt-1 opacity-50 text-break" id="profilePubkeyDisplay">Loading pubkey...</div>
                 </div>
@@ -162,6 +169,14 @@
         </div>
 
         <div class="font-bold opacity-75 mb-3">> USER_FEEDS</div>
+        <div class="t-tabs-wrapper" id="profileTabs">
+            <div class="t-tabs-header">
+                <button class="t-tab-btn active" data-profile-tab="notes" onclick="switchProfileTab('notes')">NOTES</button>
+                <button class="t-tab-btn" data-profile-tab="replies" onclick="switchProfileTab('replies')">REPLIES</button>
+                <button class="t-tab-btn" data-profile-tab="media" onclick="switchProfileTab('media')">MEDIA</button>
+                <button class="t-tab-btn" data-profile-tab="articles" onclick="switchProfileTab('articles')">ARTICLES</button>
+            </div>
+        </div>
 
         <section id="feed">
             <div id="user-posts-container">
@@ -456,8 +471,34 @@
         /* Posts this page is holding, in full. NOT the cards on screen: the feed
            renders currentDisplayLimit of them, so scanning the DOM would report a
            truncated oldest post and ask a relay for posts it already sent. */
+        /* Posts fetched only for one tab can be far older than the general feed,
+           so they do not decide where general paging continues. */
+        let profileTab = 'notes';
+        let tabOnlyIds = new Set();
+        let tabsFetched = {};
         function heldProfileEvents() {
-            return userEventsList.slice();
+            return userEventsList.filter(e => !tabOnlyIds.has(e.id));
+        }
+        function profileTabEvents() {
+            if (!window.NostrProfileTabs) return userEventsList;
+            return userEventsList.filter(e => NostrProfileTabs.inTab(e, profileTab, (e.kind === 6 || e.kind === 16) && window.NostrNote ? NostrNote.innerOfRepost(e) : null));
+        }
+        function fetchProfileTab(sock) {
+            let kinds = window.NostrProfileTabs ? NostrProfileTabs.extraKinds(profileTab) : null;
+            if (!kinds || !targetPubkey || !sock || sock.readyState !== WebSocket.OPEN) return;
+            try { sock.send(JSON.stringify(["REQ", "tabfill-" + Math.random(), { "kinds": kinds, "authors": [targetPubkey], "limit": 50 }])); } catch (e) {}
+        }
+        function switchProfileTab(tab) {
+            profileTab = tab;
+            currentDisplayLimit = 10;
+            document.querySelectorAll('[data-profile-tab]').forEach(b => b.classList.toggle('active', b.getAttribute('data-profile-tab') === tab));
+            setLoadMoreNote('');
+            if (!tabsFetched[tab]) { tabsFetched[tab] = true; activeSockets.forEach(fetchProfileTab); }
+            renderChronologicalFeed();
+        }
+        function updateFollowsYou() {
+            let badge = document.getElementById('followsYouBadge');
+            if (badge && window.NostrProfileTabs) badge.classList.toggle('hidden', !NostrProfileTabs.followsYou(targetFollowingPubkeys, currentUserPubkey, targetPubkey));
         }
 
         function setLoadMoreNote(text) {
@@ -678,6 +719,7 @@
                 document.querySelectorAll('.edit-btn').forEach(el => el.classList.add('hidden'));
             }
             });
+            updateFollowsYou();
         }
 
         async function copyNaddr(kind, pubkey, identifier) {
@@ -1039,6 +1081,7 @@
             socket.send(JSON.stringify(["REQ", "target-relays-" + Math.random(), { "kinds": [10002], "authors": [targetPubkey], "limit": 1 }]));
             lastFeedFilter = { "kinds": [1, 6, 16, 20, 21, 22, 34235, 34236, 1301, 30023], "authors": [targetPubkey] };
             socket.send(JSON.stringify(["REQ", "posts-" + Math.random(), Object.assign({}, lastFeedFilter, { "limit": 100 })]));
+            fetchProfileTab(socket);
             socket.send(JSON.stringify(["REQ", "target-followers-" + Math.random(), { "kinds": [3], "#p": [targetPubkey] }]));
         }
 
@@ -1122,7 +1165,7 @@
                                 followersCountText.textContent = targetFollowersPubkeys.length;
                             }
                         }
-                        if (ev.pubkey === targetPubkey && (!targetContactEvent || NostrSets.isNewer(ev, targetContactEvent))) { targetContactEvent = ev; targetFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p" && window.NostrGuard && NostrGuard.isHex64(t[1]) && !targetFollowingPubkeys.includes(t[1])) targetFollowingPubkeys.push(t[1]); }); followingCountText.textContent = targetFollowingPubkeys.length; if (targetFollowingPubkeys.length > 0) targetFollowingPubkeys.forEach(pk => requestProfileInfo(pk)); }
+                        if (ev.pubkey === targetPubkey && (!targetContactEvent || NostrSets.isNewer(ev, targetContactEvent))) { targetContactEvent = ev; targetFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p" && window.NostrGuard && NostrGuard.isHex64(t[1]) && !targetFollowingPubkeys.includes(t[1])) targetFollowingPubkeys.push(t[1]); }); followingCountText.textContent = targetFollowingPubkeys.length; updateFollowsYou(); if (targetFollowingPubkeys.length > 0) targetFollowingPubkeys.forEach(pk => requestProfileInfo(pk)); }
                         if (ev.pubkey === currentUserPubkey && NostrSets.isNewer(ev, myContactEvent)) { myContactEvent = ev; myFollowingPubkeys = []; ev.tags.forEach(t => { if (t[0] === "p") myFollowingPubkeys.push(t[1]); }); if (followBtn && !isMyProfile) followBtn.textContent = myFollowingPubkeys.includes(targetPubkey) ? '[UNFOLLOW]' : '[FOLLOW]'; }
                     }
 
@@ -1170,7 +1213,8 @@
                            on the thread page only. */
                         let isComment = !!(window.NostrComment && window.NostrComment.isComment(ev));
                         let isMachineNote = (window.NostrNote && window.NostrNote.shouldHideNote(ev));
-                        let acceptPost = () => { if (!userEventsList.some(item => item.id === ev.id)) { userEventsList.push(ev); triggerDebouncedRender(); } };
+                        let fromTab = String(data[1] || "").indexOf("tabfill-") === 0;
+                        let acceptPost = () => { if (!fromTab) tabOnlyIds.delete(ev.id); if (!userEventsList.some(item => item.id === ev.id)) { if (fromTab) tabOnlyIds.add(ev.id); userEventsList.push(ev); triggerDebouncedRender(); } };
                         if (!isComment && !isMachineNote) {
                             if (ev.kind === 6 || ev.kind === 16) {
                                 let resolve = window.NostrNote && NostrNote.resolveRepost
@@ -1250,7 +1294,7 @@
            first; only when that buffer is used up does a click cost a relay
            round trip. The reader never has to pick the right button. */
         function loadMorePosts() {
-            if (userEventsList.length > currentDisplayLimit) {
+            if (profileTabEvents().length > currentDisplayLimit) {
                 currentDisplayLimit += 10;
                 renderChronologicalFeed();
                 setLoadMoreNote('');
@@ -1262,7 +1306,7 @@
         /* Visible while there is either a buffered post to reveal or a relay that
            has not yet said it has nothing older. */
         function updateLoadMoreVisibility() {
-            let hasBuffered = userEventsList.length > currentDisplayLimit;
+            let hasBuffered = profileTabEvents().length > currentDisplayLimit;
             if (hasBuffered || !relaysExhausted) loadMoreBtn.classList.remove('hidden');
             else loadMoreBtn.classList.add('hidden');
         }
@@ -1273,7 +1317,8 @@
             if (window.NostrMediaEvent) userEventsList = window.NostrMediaEvent.dedupeAddressable(userEventsList);
             userEventsList.sort((a, b) => b.created_at - a.created_at);
             userPostsContainer.innerHTML = '';
-            let itemsToRender = userEventsList.slice(0, currentDisplayLimit);
+            let itemsToRender = profileTabEvents().slice(0, currentDisplayLimit);
+            if (!itemsToRender.length) userPostsContainer.innerHTML = `<p class="text-muted text-center">[ No ${profileTab} loaded${relaysExhausted ? '' : ' yet'} ]</p>`;
 
             itemsToRender.forEach(ev => {
                 if (window.NostrMute && NostrMute.session.shouldHide(ev)) return;
@@ -1547,7 +1592,7 @@
             if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
-            rawEvent = window.NostrImeta.finalize(rawEvent);   // NIP-92: attach media metadata before signing
+            rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
 
@@ -1557,7 +1602,7 @@
             try {
                 sendEditBtn.textContent = '> SIGNING...';
                 let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent);
-                let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; let signedNewEvent = await window.nostr.signEvent(newEvent);
+                let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; newEvent = window.NostrNote.withContentTags(newEvent, editTargetEvent); let signedNewEvent = await window.nostr.signEvent(newEvent);
                 let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedDelEvent])); sock.send(JSON.stringify(["EVENT", signedNewEvent])); sentCount++; } });
                 alert(`> EDIT SUCCESS: Updated to ${sentCount} relays!`);
                 let oldCard = document.getElementById(`post-${editTargetEvent.id}`); if (oldCard) oldCard.remove(); userEventsList = userEventsList.filter(item => item.id !== editTargetEvent.id); userEventsList.push(signedNewEvent);

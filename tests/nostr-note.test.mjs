@@ -362,7 +362,7 @@ ok('another nevent: stopPropagation is attached', otherLinks.indexOf('event.stop
 
 const withNpub = note.linkifyNostrUris('hi nostr:' + NPUB, null);
 ok('npub -> an in-page profile link', withNpub.indexOf('href="profile.html?pubkey=' + MAIN_PK + '"') !== -1);
-ok('npub: the label is shortened', withNpub.indexOf('[NOSTR: npub1gcxzt...') !== -1);
+ok('npub: the label is an @mention', withNpub.indexOf('>@' + MAIN_PK.slice(0, 8) + '</a>') !== -1);
 ok('without an id: the text is unchanged', note.linkifyNostrUris('just plain text', MAIN_EV) === 'just plain text');
 ok('non-string text is safe', note.linkifyNostrUris(null, MAIN_EV) === null);
 
