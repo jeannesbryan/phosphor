@@ -7,7 +7,8 @@
 
    Decisions, and why:
 
-   - Navigations are NETWORK FIRST with a cache fallback. Cache-first would serve
+   - Navigations are NETWORK FIRST with a cache fallback. On a weak signal the
+     wait is capped, after which the cached copy answers. Cache-first would serve
      a stale page after a deploy, and this project deploys often. The fallback is
      what makes offline work.
    - Static assets (js/css/png/ico) are CACHE FIRST with a background refresh, so
@@ -25,7 +26,7 @@
 (function (global) {
     'use strict';
 
-    var CACHE_NAME = 'phosphor-shell-v11';
+    var CACHE_NAME = 'phosphor-shell-v12';
 
     /* The shell: what must exist for the app to open offline. Kept short on
        purpose. A missing file here fails the whole install, so this list is only
@@ -89,7 +90,12 @@
         './assets/nostr-thread.js',
         './assets/nostr-profile-tabs.js',
         './assets/nostr-cache.js',
-        './assets/nostr-feeds.js'
+        './assets/nostr-feeds.js',
+        './assets/nostr-reconnect.js',
+        './assets/nostr-feed-gate.js',
+        './assets/nostr-mobile.js',
+        './assets/vendor/nostr-tools-2.24.1.esm.js',
+        './assets/vendor/nostr-tools-nip49-2.24.1.esm.js'
     ];
 
     var ASSET_EXT = /\.(?:js|css|png|jpe?g|svg|ico|woff2?|webp)$/i;
@@ -135,7 +141,55 @@
         return (names || []).filter(function (n) { return n !== current; });
     }
 
+    var SLOW_MS = 3500;
+
+    /* Where a cached copy of a page may live. Cloudflare Pages redirects
+       /thread.html to /thread, and every ?id= is the same shell. */
+    function pageKeys(href) {
+        var path;
+        try { path = new URL(href).pathname; } catch (e) { return []; }
+        if (path === '/' || path === '/index' || path === '/index.html') return ['/', '/index.html', '/index'];
+        var bare = path.replace(/\.html$/, '').replace(/\/$/, '');
+        return [bare + '.html', bare];
+    }
+
+    /* Only the app shell may be answered from cache after a timeout. /og and
+       anything else keeps waiting for the network. */
+    function canTimeOut(request) {
+        if (isNavigation(request)) return true;
+        try { return new URL(request.url).pathname === '/config.json'; } catch (e) { return false; }
+    }
+
+    /* Resolve with `network`, unless it takes longer than `ms` and `fallback()`
+       has something. A failed network also falls back. */
+    function raceNetwork(network, fallback, ms) {
+        return new Promise(function (resolve, reject) {
+            var settled = false;
+            var timer = ms ? setTimeout(function () {
+                Promise.resolve().then(fallback).then(function (hit) {
+                    if (hit && !settled) { settled = true; resolve(hit); }
+                }, function () {});
+            }, ms) : null;
+            network.then(function (res) {
+                clearTimeout(timer);
+                if (!settled) { settled = true; resolve(res); }
+            }, function (err) {
+                clearTimeout(timer);
+                if (settled) return;
+                Promise.resolve().then(fallback).then(function (hit) {
+                    if (settled) return;
+                    settled = true;
+                    if (hit) resolve(hit); else reject(err);
+                }, function () { if (!settled) { settled = true; reject(err); } });
+            });
+        });
+    }
+
     var api = {
+        SLOW_MS: SLOW_MS,
+        pageKeys: pageKeys,
+        canTimeOut: canTimeOut,
+        raceNetwork: raceNetwork,
         CACHE_NAME: CACHE_NAME,
         PRECACHE: PRECACHE,
         shouldHandle: shouldHandle,
@@ -173,6 +227,23 @@
             );
         });
 
+        /* A response that followed a redirect cannot answer a navigation. */
+        function clean(res) {
+            if (!res || !res.redirected) return res;
+            return res.blob().then(function (body) {
+                return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+            });
+        }
+
+        function cachedPage(request) {
+            var keys = isNavigation(request) ? pageKeys(request.url) : [];
+            return global.caches.match(request).then(function (hit) {
+                return keys.reduce(function (p, key) {
+                    return p.then(function (found) { return found || global.caches.match(key); });
+                }, Promise.resolve(hit));
+            }).then(clean);
+        }
+
         global.addEventListener('fetch', function (event) {
             var request = event.request;
             var mode = strategyFor(request, global.location.origin);
@@ -190,7 +261,8 @@
                             );
                             return hit;
                         }
-                        return fetch(request).then(function (res) {
+                        var loose = function () { return global.caches.match(request, { ignoreSearch: true }); };
+                        var network = fetch(request).then(function (res) {
                             if (res && res.ok) {
                                 var copy = res.clone();
                                 event.waitUntil(global.caches.open(CACHE_NAME).then(function (c) { return c.put(request, copy); }));
@@ -199,32 +271,41 @@
                         }).catch(function () {
                             /* Pages ask for /assets/x.js?v=…, the precache holds
                                /assets/x.js. Ignoring the query is only right when
-                               the network is gone: online, a new ?v= must reach the
-                               server instead of being answered by the old file. */
-                            return global.caches.match(request, { ignoreSearch: true }).then(function (loose) {
-                                if (loose) return loose;
+                               the network is gone or too slow: normally a new ?v=
+                               must reach the server. */
+                            return global.caches.match(request, { ignoreSearch: true }).then(function (found) {
+                                if (found) return found;
                                 throw new Error('offline and not cached');
                             });
                         });
+                        event.waitUntil(network.catch(function () {}));
+                        return raceNetwork(network, loose, SLOW_MS);
                     })
                 );
                 return;
             }
 
-            /* network-first, fall back to the cached shell when offline */
-            event.respondWith(
-                fetch(request).then(function (res) {
-                    if (res && res.ok) {
-                        var copy = res.clone();
-                        event.waitUntil(global.caches.open(CACHE_NAME).then(function (c) { return c.put(request, copy); }));
-                    }
-                    return res;
-                }).catch(function () {
-                    return global.caches.match(request).then(function (hit) {
-                        return hit || global.caches.match('./index.html');
+            /* network-first, fall back to the cached shell when offline or slow */
+            var fresh = fetch(request).then(function (res) {
+                if (res && res.ok) {
+                    var copy = res.clone();
+                    event.waitUntil(global.caches.open(CACHE_NAME).then(function (c) { return c.put(request, copy); }));
+                }
+                return res;
+            });
+            var offline = fresh.catch(function (err) {
+                return cachedPage(request).then(function (hit) {
+                    if (hit) return hit;
+                    if (!isNavigation(request)) throw err;
+                    return global.caches.match('./index.html').then(clean).then(function (home) {
+                        if (home) return home;
+                        throw err;
                     });
-                })
-            );
+                });
+            });
+            if (!canTimeOut(request)) { event.respondWith(offline); return; }
+            event.waitUntil(fresh.catch(function () {}));
+            event.respondWith(raceNetwork(offline, function () { return cachedPage(request); }, SLOW_MS));
         });
     }
 })(typeof self !== 'undefined' ? self : globalThis);

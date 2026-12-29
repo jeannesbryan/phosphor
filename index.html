@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#030303">
     <title>Phosphor</title>
     
     <!-- SEO & Metadata -->
@@ -43,15 +44,15 @@
     </style>
     <!-- YouTube links inside notes become video players. The rules live in one
          file; pages only use them. See the note in that file. -->
-    <script src="/assets/nostr-embed.js?v=20261227c"></script>
+    <script src="/assets/nostr-embed.js?v=20261230a"></script>
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
-    <script src="/assets/nostr-media-event.js?v=20261225b"></script>
+    <script src="/assets/nostr-media-event.js?v=20261230a"></script>
     <script src="/assets/nostr-count.js?v=20261017i"></script>
     <script src="/assets/nostr-report.js?v=20261017i"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
     <!-- Note structure rules: which notes are replies (NIP-10), which quote
          (NIP-18), and the GitHub link preview card. -->
-    <script src="/assets/nostr-note.js?v=20261229a"></script>
+    <script src="/assets/nostr-note.js?v=20261230a"></script>
     <!-- One definition of "is this a 24H pulse". This rule used to be written
          by hand on seven pages, and the copies had already drifted. -->
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
@@ -67,7 +68,7 @@
     <script src="/assets/nostr-like.js?v=20261017i"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person shows up as "Node_3B4A". Rules live in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261227e"></script>
+    <script src="/assets/nostr-profile.js?v=20261230a"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
@@ -76,35 +77,38 @@
     <!-- Pagination: fetch notes older than the newest 40. -->
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
-    <script src="/assets/nostr-guard.js?v=20261227c"></script>
+    <script src="/assets/nostr-guard.js?v=20261230a"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
+    <script src="/assets/nostr-feed-gate.js?v=20261230a"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
     <script src="/assets/nostr-mention.js?v=20261229a"></script>
     <script src="/assets/nostr-seen.js?v=20261229a"></script>
     <script src="/assets/nostr-cache.js?v=20261229a"></script>
     <script src="/assets/nostr-feeds.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261229a"></script>
+    <script src="/assets/nostr-session.js?v=20261230a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261227a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-login.js?v=20261230a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261225b"></script>
+    <script src="/assets/nostr-relay.js?v=20261230a"></script>
     <!-- NIP-65 Outbox/Inbox routing and kind 10002 relay list editor. -->
-    <script src="/assets/nostr-outbox.js?v=20261227g"></script>
+    <script src="/assets/nostr-outbox.js?v=20261230a"></script>
     <!-- NIP-11 relay capability probe + NIP-50 full-text search. -->
     <script src="/assets/nostr-relay-info.js?v=20261225c"></script>
-    <script src="/assets/nostr-search.js?v=20261225c"></script>
+    <script src="/assets/nostr-search.js?v=20261230a"></script>
     <!-- Pure card helpers: tag reading, JSON payload, linkify, pace maths. -->
     <script src="/assets/nostr-card.js?v=20261116a"></script>
     <!-- The feed card renderer, lifted out of this page. -->
-    <script src="/assets/nostr-feed-card.js?v=20261227a"></script>
+    <script src="/assets/nostr-feed-card.js?v=20261230a"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -531,7 +535,19 @@
 
         function loadOlderPosts() {
             if (paginating || !window.NostrPaginate) return;
+            if (feedGate && feedGate.waitingCount()) {
+                let shown = feedGate.more();
+                setLoadOlderNote(window.NostrPaginate.formatNote(shown, 'note', 'notes', null));
+                return;
+            }
             let held = heldFeedEvents();
+            if (feedGate && activeTab === 'following' && feedGate.capped) {
+                lastFeedFilter = { kinds: FEED_KINDS, authors: Array.from(myFollowing) };
+                held = held.filter(ev => myFollowing.has(ev.pubkey));
+            } else if (feedGate && activeTab === 'global' && feedGate.capped) {
+                lastFeedFilter = { kinds: FEED_KINDS };
+            }
+            let heldBefore = heldFeedEvents().length;
             if (activeTab === 'custom') {
                 if (!customFeedFilter) { setLoadOlderNote('[ choose a feed first ]'); return; }
                 lastFeedFilter = customFeedFilter;
@@ -542,6 +558,7 @@
             let open = activeSockets.filter(s => s && s.readyState === WebSocket.OPEN);
             if (!open.length) { setLoadOlderNote('[ no relay connected ]'); return; }
             paginating = true;
+            if (feedGate) feedGate.more();
             setLoadOlderNote('[ asking relays for older notes... ]');
             let sub = "feed-older-" + Math.random().toString(36).slice(2);
             let req = JSON.stringify(["REQ", sub, filter]);
@@ -551,7 +568,7 @@
                still bounded by 4s if a relay stays silent. */
             window.NostrPaginate.awaitEose(open, sub, { timeoutMs: 4000 }, function (summary) {
                 paginating = false;
-                let gained = Math.max(0, heldFeedEvents().length - held.length);
+                let gained = Math.max(0, heldFeedEvents().length - heldBefore);
                 setLoadOlderNote(window.NostrPaginate.formatNote(gained, 'note', 'notes', summary, '[ no relay had anything older ]'));
             });
         }
@@ -629,6 +646,7 @@
                 await checkLocalSessions();
                 
                 updateAuthState();
+                startFeedGate();
                 startFeedCache();
                 fetchMyAvatarAndBookmarks();
                 connectMultiRelays();
@@ -658,6 +676,7 @@
         }
 
         function switchTimeline(tab) {
+            let changedTab = activeTab !== tab;
             activeTab = tab;
             let container = document.getElementById('posts-container');
             let feedSec = document.getElementById('feed');
@@ -672,6 +691,7 @@
             document.getElementById('tabFeeds').classList.toggle('active', tab === 'custom');
             document.getElementById('customFeedsPanel').classList.toggle('hidden', tab !== 'custom');
             container.classList.toggle('feed-mode-custom', tab === 'custom');
+            if (feedGate && changedTab) { if (feedGate.capped) setLoadOlderNote(''); setTimeout(() => feedGate.reset(), 0); }
 
             if (tab === 'search') {
                 if (feedSec) feedSec.classList.add('hidden');
@@ -736,6 +756,7 @@
                     customFeedFilter = filter;
                     if (activeTab === 'custom' && filter) lastFeedFilter = filter;
                     heldFeedEvents().forEach(ev => markCustomFeedCard(ev, null));
+                    if (feedGate) feedGate.reset();
                     activeSockets.forEach(subscribeCustomFeed);
                     if (feed && feed.type === 'set' && feed.members.length && outboxRouter && outboxRouter.expandAuthors) {
                         outboxRouter.expandAuthors(feed.members, { direction: 'write', existingUrls: RELAYS, maxTotal: 32, connect: connectFollowingOutboxRelay });
@@ -779,7 +800,36 @@
             });
         }
 
+        // ================= HELD AND WAITING POSTS =================
+        let feedGate = null;
+        let drawingGated = false;
+        function inActiveFeed(outer) {
+            if (activeTab === 'following') return myFollowing.has(outer.pubkey);
+            if (activeTab === 'custom') return !!customFeed && NostrFeeds.matches(customFeed, outer);
+            return true;
+        }
+        function startFeedGate() {
+            if (!window.NostrFeedGate) return;
+            let capped = !!(window.PhosphorMobile && PhosphorMobile.isMobile());
+            feedGate = NostrFeedGate.mount({
+                container: postsContainer,
+                limit: capped ? 40 : 0,
+                step: 30,
+                inView: (item) => inActiveFeed(item.repost || item.ev),
+                isShown: (card) => activeTab === 'following' ? card.classList.contains('is-followed')
+                    : activeTab === 'custom' ? card.classList.contains('in-custom-feed') : true,
+                draw: (item) => {
+                    drawingGated = true;
+                    restoringCache = !!item.cached;
+                    try { renderPost(item.ev, item.repost); } finally { drawingGated = false; restoringCache = false; }
+                    if (item.cached && !deferredMetrics.length) requestMetrics(item.ev.id);
+                }
+            });
+            feedGate.capped = capped;
+        }
+
         function forgetCachedPost(id) {
+            if (feedGate) feedGate.drop(id);
             Object.values(feedCaches).forEach(c => c.remove(id));
         }
 
@@ -902,6 +952,8 @@
                 inp.value = q;
                 switchTimeline('search');
                 executeNetworkSearch();
+            } else if (params.get('tab') === 'search') {
+                switchTimeline('search');
             }
         }
 
@@ -1079,7 +1131,7 @@
 
         async function copyNaddr(kind, pubkey, identifier) {
             try {
-                const nostrTools = await import('https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/+esm');
+                const nostrTools = await import('/assets/vendor/nostr-tools-2.24.1.esm.js');
                 let naddr = nostrTools.nip19.naddrEncode({ kind: parseInt(kind), pubkey: pubkey, identifier: identifier });
                 navigator.clipboard.writeText(`nostr:${naddr}`);
                 alert(`> SUCCESS: Copied to clipboard!\n\nnostr:${naddr}`);
@@ -1152,6 +1204,7 @@
                                 // The following list gained accounts AFTER the timeline socket
                                 // opened: ask for feed-following again so notes from the
                                 // followed accounts load too (before, the feed looked empty).
+                                if (feedGate && feedGate.capped) feedGate.fill();
                                 if (gained) refollowFeed();
                                 expandFollowingOutboxes();
                             }
@@ -1414,7 +1467,7 @@
             const metaEvent = zapMetaFor(author);
             if (!metaEvent) { alert('> ERROR: Author has no zap-enabled Lightning address.'); return; }
             try {
-                const nostrTools = await import('https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/+esm');
+                const nostrTools = await import('/assets/vendor/nostr-tools-2.24.1.esm.js');
                 const nip57 = nostrTools.nip57 || nostrTools;
                 // 1) Resolve LNURL-pay endpoint from the author's kind-0 metadata
                 const endpoint = await nip57.getZapEndpoint(metaEvent);
@@ -1557,6 +1610,7 @@
                                             let stale = document.getElementById('post-' + prevAddr.id);
                                             if (stale) stale.remove();
                                             delete eventsCache[prevAddr.id];
+                                            if (feedGate) feedGate.drop(prevAddr.id);
                                         }
                                         addressCards[mediaAddr] = ev;
                                     }
@@ -1623,7 +1677,7 @@
             let info = profileCache[pubkey]; if (!info || info.pending) return;
             document.querySelectorAll(`.author-${pubkey}`).forEach(el => { el.textContent = info.name; });
             document.querySelectorAll(`.handle-${pubkey}`).forEach(el => { el.textContent = `${info.handle}`; if (window.NostrNip05) window.NostrNip05.applyTo(el, info.nip05, pubkey); });
-            document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) el.innerHTML = `<img src="${escapeHtml(info.picture)}" alt="Avatar">`; });
+            document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) el.innerHTML = `<img loading="lazy" decoding="async" src="${escapeHtml(info.picture)}" alt="Avatar">`; });
         }
 
         function injectZapControls(card, ev) {
@@ -1649,6 +1703,13 @@ function renderPost(ev, repostEv = null) {
                and untestable; only the state below is page-owned. */
             if (!window.NostrFeedCard) return;
             if (window.NostrMute && (NostrMute.session.shouldHide(ev) || (repostEv && NostrMute.session.shouldHide(repostEv)))) return;
+            if (feedGate && !drawingGated) {
+                let outer = repostEv || ev;
+                if (document.getElementById('post-' + outer.id)) return;
+                let verdict = feedGate.offer({ ev: ev, repost: repostEv, cached: fromCache, own: !!currentUserPubkey && outer.pubkey === currentUserPubkey });
+                if (!fromCache && (verdict === 'hold' || verdict === 'wait')) { let c = feedCacheFor(ev, repostEv); if (c) c.add(ev, repostEv); }
+                return;
+            }
             window.NostrFeedCard.renderFeedCard(ev, repostEv, {
                 profileCache: profileCache,
                 eventsCache: eventsCache,
@@ -1703,6 +1764,7 @@ function renderPost(ev, repostEv = null) {
                 
                 alert(`> SUCCESS: Broadcasted to ${sentCount} relays!`);
                 postContentInput.value = ''; 
+                window.dispatchEvent(new Event('ph-published'));
                 pulseToggle.checked = false;
                 nsfwToggle.checked = false;
                 
@@ -1777,13 +1839,16 @@ function renderPost(ev, repostEv = null) {
         /* This project deploys several times a day. A cache that serves yesterday's
            page is worse than no cache at all, so the worker is registered on every
            load (which is what makes the browser check for a new one), and when a
-           new worker takes over the page reloads ONCE to pick it up. The guard
+           new worker takes over the page offers ONCE to reload and pick it up. The guard
            stops a reload loop if two workers fight. */
         let reloadingForNewWorker = false;
+        let hadWorker = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function () {
             if (reloadingForNewWorker) return;
             reloadingForNewWorker = true;
-            window.location.reload();
+            /* The first install also takes control; that is not an update. */
+            if (!hadWorker) { hadWorker = true; reloadingForNewWorker = false; return; }
+            if (window.PhosphorMobile) PhosphorMobile.offerUpdate(); else window.location.reload();
         });
         window.addEventListener('load', function () {
             navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {

@@ -1281,7 +1281,7 @@
             return text.replace(/:([A-Za-z0-9_-]+):/g, function (all, code) {
                 var href = map[code];
                 if (!href) return all;
-                return '<img class="t-custom-emoji" src="' + escapeAttr(href) + '" alt=":'
+                return '<img class="t-custom-emoji" loading="lazy" src="' + escapeAttr(href) + '" alt=":'
                     + escapeAttr(code) + ':" title=":' + escapeAttr(code) + ':">';
             });
         });

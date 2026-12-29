@@ -476,6 +476,7 @@
             : null;
         if (safePic) {
             var img = doc.createElement('img');
+            img.loading = 'lazy';
             img.src = safePic;
             img.alt = 'Avatar';
             av.appendChild(img);

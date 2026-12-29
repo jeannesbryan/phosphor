@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#030303">
     <title>Phosphor - Compose Article</title>
     <meta name="description" content="Phosphor Compose - Write and broadcast long-form articles to the Nostr network.">
     <!-- Link preview: without this a shared Phosphor link shows no image. -->
@@ -26,22 +27,24 @@
     <link rel="manifest" href="/assets/site.webmanifest">
     <style>.hidden { display: none !important; } #articleContent { min-height: 400px; resize: vertical; line-height: 1.5; font-size: 1.05em; }</style>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
-    <script src="/assets/nostr-guard.js?v=20261227c"></script>
+    <script src="/assets/nostr-guard.js?v=20261230a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261229a"></script>
+    <script src="/assets/nostr-session.js?v=20261230a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261227a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-login.js?v=20261230a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261225b"></script>
-    <script src="/assets/nostr-outbox.js?v=20261227g"></script>
+    <script src="/assets/nostr-relay.js?v=20261230a"></script>
+    <script src="/assets/nostr-outbox.js?v=20261230a"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -226,7 +229,7 @@
         let outboxRouter = window.NostrOutbox ? NostrOutbox.createOutbox({ getSockets: () => activeSockets }) : null;
         function openRelayModal() { if (window.NostrOutbox && NostrOutbox.renderRelayModal) { NostrOutbox.renderRelayModal(document.getElementById('relayListContainer'), { relays: RELAYS, extraRelays: outboxRouter ? outboxRouter.extraUrls() : [], statusMap: relayStatusMap, userPubkey: currentUserPubkey, canEdit: !!(currentUserPubkey && window.nostr && window.nostr.signEvent), outbox: outboxRouter, sockets: activeSockets, storage: localStorage, sign: (tpl) => (currentUserPubkey && window.nostr && window.nostr.signEvent) ? window.nostr.signEvent(tpl) : null }); document.getElementById('relayModal').style.display = 'flex'; return; } let htmlContent = ""; RELAYS.forEach(url => { let isOnline = relayStatusMap[url] === true; let statusBadge = isOnline ? '<span class="text-success">[ONLINE]</span>' : '<span class="text-danger">[OFFLINE]</span>'; htmlContent += `<div class="d-flex justify-content-between t-border-bottom py-2 fs-small"><span>${escapeHtml(url)}</span> ${statusBadge}</div>`; }); document.getElementById('relayListContainer').innerHTML = htmlContent; document.getElementById('relayModal').style.display = 'flex'; }
         function closeRelayModal() { document.getElementById('relayModal').style.display = 'none'; }
-        function connectMultiRelays() { relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0; RELAYS.forEach(url => { relayStatusMap[url] = false; let socket = new WebSocket(url); socket.onopen = function() { relayPool.markOnline(url); if (currentUserPubkey) { socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }])); } }; socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); }; socket.onmessage = function(event) { try { let data = JSON.parse(event.data); if (data[0] === "EVENT" && data[2]) { let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return; if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) { NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage); if (ev.kind === 10002 && outboxRouter) outboxRouter.absorb(ev, { allowLocal: true }); } if (ev.kind === 30023) { let dTag = ev.tags.find(t => t[0] === 'd'); if (dTag && dTag[1] === editIdentifier && ev.pubkey === editAuthor) { populateForm(ev); } } } } catch (e) {} }; activeSockets.push(socket); }); }
+        function connectMultiRelays() { relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0; RELAYS.forEach(url => { relayStatusMap[url] = false; let socket = window.NostrReconnect ? NostrReconnect.open(url) : new WebSocket(url); socket.onopen = function() { relayPool.markOnline(url); if (currentUserPubkey) { socket.send(JSON.stringify(["REQ", "my-network-prefs-" + Math.random(), { "kinds": [10002, 10063], "authors": [currentUserPubkey] }])); } }; socket.onerror = function() { relayPool.markOffline(url); }; socket.onclose = function() { relayPool.markOffline(url); }; socket.onmessage = function(event) { try { let data = JSON.parse(event.data); if (data[0] === "EVENT" && data[2]) { let ev = data[2]; if (window.NostrGuard && !NostrGuard.isEvent(ev)) return; if ((ev.kind === 10002 || ev.kind === 10063) && ev.pubkey === currentUserPubkey && window.NostrGuard) { NostrGuard.applyNetworkPrefs(ev, currentUserPubkey, localStorage); if (ev.kind === 10002 && outboxRouter) outboxRouter.absorb(ev, { allowLocal: true }); } if (ev.kind === 30023) { let dTag = ev.tags.find(t => t[0] === 'd'); if (dTag && dTag[1] === editIdentifier && ev.pubkey === editAuthor) { populateForm(ev); } } } } catch (e) {} }; activeSockets.push(socket); }); }
 
         titleInput.addEventListener('input', function(e) { if (editIdentifier) return; let rawText = e.target.value.toLowerCase(); slugInput.value = rawText.replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''); });
         function insertMarkdown(prefix, suffix) { const start = contentTextarea.selectionStart; const end = contentTextarea.selectionEnd; const selectedText = contentTextarea.value.substring(start, end); const replacement = prefix + selectedText + suffix; contentTextarea.value = contentTextarea.value.substring(0, start) + replacement + contentTextarea.value.substring(end); contentTextarea.focus(); if (selectedText.length === 0) { contentTextarea.selectionStart = contentTextarea.selectionEnd = start + prefix.length; } else { contentTextarea.selectionStart = start; contentTextarea.selectionEnd = start + replacement.length; } }
@@ -275,13 +278,16 @@
         /* This project deploys several times a day. A cache that serves yesterday's
            page is worse than no cache at all, so the worker is registered on every
            load (which is what makes the browser check for a new one), and when a
-           new worker takes over the page reloads ONCE to pick it up. The guard
+           new worker takes over the page offers ONCE to reload and pick it up. The guard
            stops a reload loop if two workers fight. */
         let reloadingForNewWorker = false;
+        let hadWorker = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function () {
             if (reloadingForNewWorker) return;
             reloadingForNewWorker = true;
-            window.location.reload();
+            /* The first install also takes control; that is not an update. */
+            if (!hadWorker) { hadWorker = true; reloadingForNewWorker = false; return; }
+            if (window.PhosphorMobile) PhosphorMobile.offerUpdate(); else window.location.reload();
         });
         window.addEventListener('load', function () {
             navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {

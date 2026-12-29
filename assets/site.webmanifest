@@ -1,6 +1,10 @@
 {
+  "id": "/",
   "name": "Phosphor - Nostr Web Client",
   "short_name": "Phosphor",
+  "description": "A lightweight, terminal-themed client for the Nostr network.",
+  "start_url": "/",
+  "scope": "/",
   "icons": [
     {
       "src": "/assets/android-chrome-192x192.png",
@@ -11,7 +15,25 @@
       "src": "/assets/android-chrome-512x512.png",
       "sizes": "512x512",
       "type": "image/png"
+    },
+    {
+      "src": "/assets/maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/assets/maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
+  ],
+  "shortcuts": [
+    { "name": "New post", "short_name": "New post", "url": "/?compose=1", "icons": [{ "src": "/assets/android-chrome-192x192.png", "sizes": "192x192" }] },
+    { "name": "Notifications", "short_name": "Alerts", "url": "/notifications.html", "icons": [{ "src": "/assets/android-chrome-192x192.png", "sizes": "192x192" }] },
+    { "name": "Search", "short_name": "Search", "url": "/?tab=search", "icons": [{ "src": "/assets/android-chrome-192x192.png", "sizes": "192x192" }] },
+    { "name": "Bookmarks", "short_name": "Bookmarks", "url": "/bookmark.html", "icons": [{ "src": "/assets/android-chrome-192x192.png", "sizes": "192x192" }] }
   ],
   "theme_color": "#030303",
   "background_color": "#030303",

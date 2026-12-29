@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#030303">
     <title>Phosphor - Notifications</title>
     
     <meta name="description" content="Phosphor - Nostr Notifications">
@@ -34,18 +35,18 @@
         #lightboxModal img { max-width: 90%; max-height: 90%; border: 2px solid var(--t-green); }
     </style>
     <!-- YouTube links inside notes become video players. See the note in that file. -->
-    <script src="/assets/nostr-embed.js?v=20261227c"></script>
+    <script src="/assets/nostr-embed.js?v=20261230a"></script>
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
-    <script src="/assets/nostr-media-event.js?v=20261225b"></script>
+    <script src="/assets/nostr-media-event.js?v=20261230a"></script>
     <script src="/assets/nostr-comment.js?v=20261017i"></script>
-    <script src="/assets/nostr-note.js?v=20261229a"></script>
+    <script src="/assets/nostr-note.js?v=20261230a"></script>
     <!-- Notification order: newest first, no matter which relay answers first.
          Without this the page used prepend(), so a like that arrived late sat at
          the bottom under a month-old card. See the note in that file. -->
     <script src="/assets/nostr-notif-order.js?v=20261116a"></script>
     <!-- Profile lookup that retries and can reach profile indexes. Without it a
          real person showed up as "Node_3B4A". See the note in that file. -->
-    <script src="/assets/nostr-profile.js?v=20261227e"></script>
+    <script src="/assets/nostr-profile.js?v=20261230a"></script>
     <!-- NIP-27/NIP-21: turn nostr: references into links. nsec is refused. -->
     <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <!-- NIP-42: answer a relay AUTH challenge, so protected events and
@@ -60,27 +61,29 @@
     <script src="/assets/blossom-auth.js?v=20261017i"></script>
     <script src="/assets/form-utils.js?v=20261017i"></script>
     <!-- Shared helpers: one definition of escaping and of "x ago". -->
-    <script src="/assets/nostr-guard.js?v=20261227c"></script>
+    <script src="/assets/nostr-guard.js?v=20261230a"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
     <script src="/assets/nostr-mention.js?v=20261229a"></script>
     <script src="/assets/nostr-seen.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
-    <script src="/assets/nostr-session.js?v=20261229a"></script>
+    <script src="/assets/nostr-session.js?v=20261230a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261227a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-login.js?v=20261230a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Reach notifications older than the newest 50. -->
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261225b"></script>
-    <script src="/assets/nostr-outbox.js?v=20261227g"></script>
+    <script src="/assets/nostr-relay.js?v=20261230a"></script>
+    <script src="/assets/nostr-outbox.js?v=20261230a"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -445,7 +448,7 @@
         }
         uploadQuoteMediaBtn.addEventListener('click', () => quoteMediaUploadInput.click()); quoteMediaUploadInput.addEventListener('change', (e) => { handleMediaUpload(Array.from(e.target.files), uploadQuoteMediaBtn, quoteContentInput); e.target.value = ''; });
 
-        async function copyNote(eventId) { try { const nostrTools = await import('https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/+esm'); let noteId = nostrTools.nip19.noteEncode(eventId); navigator.clipboard.writeText(`nostr:${noteId}`); alert(`> SUCCESS: Copied to clipboard!\n\nnostr:${noteId}`); } catch (e) { alert('> ERROR: Failed to encode NIP-19 note.'); } }
+        async function copyNote(eventId) { try { const nostrTools = await import('/assets/vendor/nostr-tools-2.24.1.esm.js'); let noteId = nostrTools.nip19.noteEncode(eventId); navigator.clipboard.writeText(`nostr:${noteId}`); alert(`> SUCCESS: Copied to clipboard!\n\nnostr:${noteId}`); } catch (e) { alert('> ERROR: Failed to encode NIP-19 note.'); } }
         function copyThreadLink(id) { let baseUrl = window.location.origin + window.location.pathname.replace(/\/[^\/]*$/, '/'); let threadUrl = baseUrl + 'thread.html?id=' + id; navigator.clipboard.writeText(threadUrl); alert('> LINK COPIED TO CLIPBOARD:\n\n' + threadUrl); }
         function copyRawJson() { let textToCopy = rawEventContent.textContent; navigator.clipboard.writeText(textToCopy).then(() => { alert("> SUCCESS: Raw JSON copied to clipboard!"); }).catch(err => { alert("> ERROR: Failed to copy."); }); }
         function escapeHtml(str) { return window.NostrUtil.escapeHtml(str); }
@@ -566,7 +569,7 @@
         function connectMultiRelays() {
             relayPool = window.NostrRelay.createPool({ button: relayStatusBtn, total: RELAYS.length, status: relayStatusMap }); let onlineCount = 0;
             RELAYS.forEach(url => {
-                relayStatusMap[url] = false; let socket = new WebSocket(url);
+                relayStatusMap[url] = false; let socket = window.NostrReconnect ? NostrReconnect.open(url) : new WebSocket(url);
                 socket.onopen = function() {
                     /* A profile request may have been made before this relay was
                        open; send it now instead of leaving that person unnamed. */
@@ -592,7 +595,7 @@
             expandFollowingOutboxes();
         }
 
-        function updatePostUI(pubkey) { let info = profileCache[pubkey]; if (!info || info.pending) return; document.querySelectorAll(`.author-${pubkey}`).forEach(el => { el.textContent = info.name; }); document.querySelectorAll(`.handle-${pubkey}`).forEach(el => { el.innerHTML = info.handleLine || info.handle || `@${pubkey.substring(0, 8)}`; if (window.NostrNip05) window.NostrNip05.applyTo(el, info.nip05, pubkey); }); document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) el.innerHTML = `<img src="${escapeHtml(info.picture)}" alt="Avatar">`; }); }
+        function updatePostUI(pubkey) { let info = profileCache[pubkey]; if (!info || info.pending) return; document.querySelectorAll(`.author-${pubkey}`).forEach(el => { el.textContent = info.name; }); document.querySelectorAll(`.handle-${pubkey}`).forEach(el => { el.innerHTML = info.handleLine || info.handle || `@${pubkey.substring(0, 8)}`; if (window.NostrNip05) window.NostrNip05.applyTo(el, info.nip05, pubkey); }); document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) el.innerHTML = `<img loading="lazy" decoding="async" src="${escapeHtml(info.picture)}" alt="Avatar">`; }); }
 
         /* ------------------------------------------------ notification ordering
            Newest first, and a card keeps its place when a slower relay answers
@@ -755,7 +758,7 @@
             let shortPub = actor.substring(0, 4).toUpperCase();
             let cached = profileCache[actor];
             let info = (cached && !cached.pending) ? cached : { name: `Node_${shortPub}`, handleLine: `@${actor.substring(0, 8)}`, picture: null };
-            let avatarHtml = info.picture ? `<img src="${escapeHtml(info.picture)}" alt="Avatar">` : `[${shortPub}]`;
+            let avatarHtml = info.picture ? `<img loading="lazy" decoding="async" src="${escapeHtml(info.picture)}" alt="Avatar">` : `[${shortPub}]`;
             let timeStr = timeAgo(ev.created_at);
 
             let badgeText = ""; let contentHtml = ""; let actionButtonsHtml = ""; let cardTargetId = "";
@@ -874,13 +877,16 @@
         /* This project deploys several times a day. A cache that serves yesterday's
            page is worse than no cache at all, so the worker is registered on every
            load (which is what makes the browser check for a new one), and when a
-           new worker takes over the page reloads ONCE to pick it up. The guard
+           new worker takes over the page offers ONCE to reload and pick it up. The guard
            stops a reload loop if two workers fight. */
         let reloadingForNewWorker = false;
+        let hadWorker = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function () {
             if (reloadingForNewWorker) return;
             reloadingForNewWorker = true;
-            window.location.reload();
+            /* The first install also takes control; that is not an update. */
+            if (!hadWorker) { hadWorker = true; reloadingForNewWorker = false; return; }
+            if (window.PhosphorMobile) PhosphorMobile.offerUpdate(); else window.location.reload();
         });
         window.addEventListener('load', function () {
             navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {

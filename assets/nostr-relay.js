@@ -96,7 +96,7 @@
         if (!opts.url || typeof global.WebSocket !== 'function') return null;
         var socket;
         try {
-            socket = new global.WebSocket(opts.url);
+            socket = global.NostrReconnect ? global.NostrReconnect.open(opts.url) : new global.WebSocket(opts.url);
         } catch (e) {
             if (opts.pool) opts.pool.markOffline(opts.url);
             return null;

@@ -162,6 +162,45 @@
         return out;
     }
 
+    /* The fewest extra relays that reach the most authors. `lists` holds one
+       array of relay URLs per author. Authors nobody reaches yet come first,
+       then each author gets a second relay while the budget lasts. */
+    function pickCoveringRelays(lists, existingUrls, budget) {
+        var have = {};
+        (existingUrls || []).forEach(function (u) {
+            var n = normalizeRelayUrl(u, { allowLocal: true });
+            if (n) have[n] = true;
+        });
+        var authors = (lists || []).map(function (l) {
+            var out = [];
+            (l || []).forEach(function (u) {
+                var n = normalizeRelayUrl(u, { allowLocal: false });
+                if (n && out.indexOf(n) === -1 && !/^wss?:\/\/nwc\./.test(n)) out.push(n);
+            });
+            return out;
+        }).filter(function (l) { return l.length; });
+        var picked = [];
+        var reach = function (l) { return l.filter(function (u) { return have[u]; }).length; };
+        [1, 2].forEach(function (want) {
+            while (picked.length < budget) {
+                var score = {}, best = null;
+                authors.forEach(function (l) {
+                    if (reach(l) >= want) return;
+                    l.forEach(function (u) {
+                        if (have[u]) return;
+                        /* Fewer alternatives make a relay more urgent. */
+                        score[u] = (score[u] || 0) + 1 + 1 / l.length;
+                        if (!best || score[u] > score[best]) best = u;
+                    });
+                });
+                if (!best) break;
+                have[best] = true;
+                picked.push(best);
+            }
+        });
+        return picked;
+    }
+
     /* Unique valid 64-hex `p` recipients on an event, excluding the author. */
     function extractRecipientPubkeys(ev, maxRecipients) {
         var cap = typeof maxRecipients === 'number' ? maxRecipients : DEFAULT_MAX_RECIPIENTS;
@@ -540,6 +579,19 @@
             var openedAtStart = Object.keys(openedUrls).length;
             return lookupMany(list, expandOpts).then(function () {
                 var created = [];
+                var budget = global.PhosphorMobile && global.PhosphorMobile.relayBudget ? global.PhosphorMobile.relayBudget() : 0;
+                if (budget && typeof expandOpts.connect === 'function') {
+                    var dir = expandOpts.direction === 'read' ? 'read' : expandOpts.direction === 'all' ? 'all' : 'write';
+                    var lists = list.map(function (pk) { return parsedMap[pk] ? parsedMap[pk][dir] : []; });
+                    var room = Math.max(0, budget - Object.keys(openedUrls).length);
+                    pickCoveringRelays(lists, (expandOpts.existingUrls || []).concat(Object.keys(openedUrls)), room).forEach(function (url) {
+                        openedUrls[url] = true;
+                        var s = expandOpts.connect(url);
+                        if (s) created.push({ url: url, socket: s });
+                        else delete openedUrls[url];
+                    });
+                    return created;
+                }
                 var chain = Promise.resolve();
                 list.forEach(function (pk) {
                     chain = chain.then(function () {
@@ -844,6 +896,7 @@
         parseRelayList: parseRelayList,
         buildRelayListEvent: buildRelayListEvent,
         pickExtraRelays: pickExtraRelays,
+        pickCoveringRelays: pickCoveringRelays,
         extractRecipientPubkeys: extractRecipientPubkeys,
         createOutbox: createOutbox,
         renderRelayModal: renderRelayModal

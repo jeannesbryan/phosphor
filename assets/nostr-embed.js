@@ -170,7 +170,7 @@
                    source. The server Content-Type is left to decide. */
                 blocks.push({ full: true, html: '<audio controls class="t-audio-item" preload="metadata" src="' + attrUrl(src) + '"></audio>' });
             } else {
-                blocks.push({ full: false, html: '<div class="t-media-item" onclick="' + imgGuard + LIGHTBOX_CALL + '"><img src="' + attrUrl(src) + '"' + imageMetaAttrs(meta, src, imgAlt) + '></div>' });
+                blocks.push({ full: false, html: '<div class="t-media-item" onclick="' + imgGuard + LIGHTBOX_CALL + '"><img loading="lazy" decoding="async" src="' + attrUrl(src) + '"' + imageMetaAttrs(meta, src, imgAlt) + '></div>' });
             }
             return url.substring(src.length);
         });

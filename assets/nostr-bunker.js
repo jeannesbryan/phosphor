@@ -21,7 +21,7 @@
 
     var KIND = 24133;
     var HEX64 = /^[0-9a-f]{64}$/;
-    var TOOLS_URL = 'https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/+esm';
+    var TOOLS_URL = '/assets/vendor/nostr-tools-2.24.1.esm.js';
     var CLIENT_META = {
         name: 'Phosphor',
         url: 'https://phosphor-nostr.pages.dev'

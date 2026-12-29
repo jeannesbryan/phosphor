@@ -127,8 +127,8 @@ ok('the cache name carries a version', /-v\d+$/.test(sw.CACHE_NAME));
            deploys several times a day. Both halves of the update path are pinned. */
         ok(p + ': asks the browser to check for a new worker',
             /reg\.update\(\)/.test(src));
-        ok(p + ': reloads once when a new worker takes over',
-            /addEventListener\('controllerchange'[\s\S]{0,200}window\.location\.reload\(\)/.test(src));
+        ok(p + ': offers a reload when a new worker takes over',
+            /addEventListener\('controllerchange'[\s\S]{0,400}offerUpdate\(\)[\s\S]{0,40}window\.location\.reload\(\)/.test(src));
         ok(p + ': the reload is guarded against a loop',
             /if \(reloadingForNewWorker\) return;/.test(src));
     }

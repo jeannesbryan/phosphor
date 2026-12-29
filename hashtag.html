@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#030303">
     <title>Phosphor - Hashtag</title>
     <meta name="description" content="Phosphor - Notes and articles for a Nostr hashtag.">
     <meta property="og:title" content="Phosphor Nostr Client">
@@ -28,29 +29,31 @@
         .nostr-embed-link { display: inline-block; background: rgba(0,255,65,0.1); border: 1px dashed var(--t-green); padding: 2px 6px; margin: 2px 0; font-size: 0.85em; text-decoration: none !important; color: inherit; word-break: break-all; }
         .nostr-embed-link:hover { background: var(--t-green); color: var(--bg-base); }
     </style>
-    <script src="/assets/nostr-embed.js?v=20261227c"></script>
+    <script src="/assets/nostr-embed.js?v=20261230a"></script>
     <script src="/assets/nostr-imeta.js?v=20261017i"></script>
-    <script src="/assets/nostr-media-event.js?v=20261225b"></script>
-    <script src="/assets/nostr-note.js?v=20261229a"></script>
+    <script src="/assets/nostr-media-event.js?v=20261230a"></script>
+    <script src="/assets/nostr-note.js?v=20261230a"></script>
     <script src="/assets/nostr-pulse-event.js?v=20261018a"></script>
-    <script src="/assets/nostr-profile.js?v=20261227e"></script>
+    <script src="/assets/nostr-profile.js?v=20261230a"></script>
     <script src="/assets/nostr-nip27.js?v=20261229a"></script>
     <script src="/assets/nostr-auth.js?v=20261229a"></script>
-    <script src="/assets/nostr-guard.js?v=20261227c"></script>
+    <script src="/assets/nostr-guard.js?v=20261230a"></script>
     <script src="/assets/nostr-sets.js?v=20261227a"></script>
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
     <script src="/assets/nostr-mention.js?v=20261229a"></script>
     <script src="/assets/nostr-feeds.js?v=20261229a"></script>
-    <script src="/assets/nostr-session.js?v=20261229a"></script>
+    <script src="/assets/nostr-session.js?v=20261230a"></script>
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
-    <script src="/assets/nostr-login.js?v=20261227a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261227a"></script>
+    <script src="/assets/nostr-login.js?v=20261230a"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
-    <script src="/assets/nostr-relay.js?v=20261225b"></script>
-    <script src="/assets/nostr-outbox.js?v=20261227g"></script>
+    <script src="/assets/nostr-relay.js?v=20261230a"></script>
+    <script src="/assets/nostr-outbox.js?v=20261230a"></script>
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <script src="/assets/nostr-card.js?v=20261116a"></script>
     <script src="/assets/form-utils.js?v=20261017i"></script>
@@ -278,7 +281,7 @@
                 if (window.NostrProfile && !NostrProfile.rememberProfile(profileCache, ev.pubkey, next)) return;
                 if (!window.NostrProfile) profileCache[ev.pubkey] = next;
                 document.querySelectorAll('.author-' + ev.pubkey).forEach(el => { el.textContent = profileCache[ev.pubkey].name; });
-                document.querySelectorAll('.avatar-' + ev.pubkey).forEach(el => { if (profileCache[ev.pubkey].picture) el.innerHTML = `<img src="${escapeHtml(profileCache[ev.pubkey].picture)}" alt="Avatar">`; });
+                document.querySelectorAll('.avatar-' + ev.pubkey).forEach(el => { if (profileCache[ev.pubkey].picture) el.innerHTML = `<img loading="lazy" decoding="async" src="${escapeHtml(profileCache[ev.pubkey].picture)}" alt="Avatar">`; });
             } catch (e) {}
         }
 
@@ -351,10 +354,13 @@
 <script>
     if ('serviceWorker' in navigator && window.isSecureContext) {
         let reloadingForNewWorker = false;
+        let hadWorker = !!navigator.serviceWorker.controller;
         navigator.serviceWorker.addEventListener('controllerchange', function () {
             if (reloadingForNewWorker) return;
             reloadingForNewWorker = true;
-            window.location.reload();
+            /* The first install also takes control; that is not an update. */
+            if (!hadWorker) { hadWorker = true; reloadingForNewWorker = false; return; }
+            if (window.PhosphorMobile) PhosphorMobile.offerUpdate(); else window.location.reload();
         });
         window.addEventListener('load', function () {
             navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(function (reg) {

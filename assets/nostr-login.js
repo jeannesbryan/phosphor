@@ -27,8 +27,8 @@
 (function (global) {
     'use strict';
 
-    var TOOLS = 'https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/+esm';
-    var NIP49 = 'https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/nip49/+esm';
+    var TOOLS = '/assets/vendor/nostr-tools-2.24.1.esm.js';
+    var NIP49 = '/assets/vendor/nostr-tools-nip49-2.24.1.esm.js';
 
     function hexFromBytes(bytes) {
         var s = '';

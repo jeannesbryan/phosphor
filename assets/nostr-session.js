@@ -25,7 +25,7 @@
 (function (global) {
     'use strict';
 
-    var TOOLS_URL = 'https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/+esm';
+    var TOOLS_URL = '/assets/vendor/nostr-tools-2.24.1.esm.js';
 
     /* Turn a hex secret into bytes. Returns null for anything that is not hex,
        rather than producing a silently wrong key. */
@@ -64,7 +64,7 @@
          read(key)          -> string|null
          hasExtensionSigner -> boolean, whether a signer already exists
          pubkey             -> the pubkey the page currently believes it has
-         loadTools()        -> Promise of nostrTools (defaults to the CDN import)
+         loadTools()        -> Promise of nostrTools (defaults to the vendored copy)
          log                -> optional, receives the failure
 
        Resolves to:

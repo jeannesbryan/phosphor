@@ -394,7 +394,8 @@
         askAuthor();
         var outbox = opts.outbox;
         if (!outbox || typeof outbox.expandRelays !== 'function') return false;
-        var cap = typeof opts.cap === 'number' ? opts.cap : PROFILE_OUTBOX_CAP;
+        var cap = typeof opts.cap === 'number' ? opts.cap
+            : (global.PhosphorMobile && global.PhosphorMobile.relayBudget && global.PhosphorMobile.relayBudget()) ? 4 : PROFILE_OUTBOX_CAP;
         var opened = opts.opened;
         /* expandRelays is async, and a write relay may already be open because
            another author shares it. Asking again after it settles is what
@@ -478,7 +479,7 @@
             if (!/^wss?:\/\//i.test(String(url || ''))) return;
             if (typeof global.WebSocket !== 'function') return;
             var sock;
-            try { sock = new global.WebSocket(url); } catch (e) { return; }
+            try { sock = global.NostrReconnect ? global.NostrReconnect.open(url) : new global.WebSocket(url); } catch (e) { return; }
             sockets.push(sock);
             sock.onopen = function () { if (onOpen) onOpen(); };
             sock.onmessage = function (event) {

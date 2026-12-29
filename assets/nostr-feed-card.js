@@ -80,7 +80,7 @@
             let info = ctx.profileCache[ev.pubkey];
             if (!info || info.pending) info = { name: `Node_${shortPub}`, handle: `@${ev.pubkey.substring(0, 8)}`, nip05: "", picture: null };
 
-            let avatarHtml = info.picture ? `<img src="${escapeHtml(info.picture)}" alt="Avatar">` : `[${shortPub}]`;
+            let avatarHtml = info.picture ? `<img loading="lazy" decoding="async" src="${escapeHtml(info.picture)}" alt="Avatar">` : `[${shortPub}]`;
             let timeStr = timeAgo(ev.created_at);
             const meta = window.NostrCard ? NostrCard.eventMeta(ev) : { clientName: 'unknown', dTag: '' };
             let clientName = meta.clientName; let dTagValue = meta.dTag;
@@ -177,7 +177,7 @@
                 /* The image tag is a stranger's string: it must be an http(s) URL,
                    and it never goes into the onclick code. */
                 coverImg = window.NostrGuard ? (NostrGuard.safeHttpUrl(coverImg) || "") : "";
-                let coverHtml = coverImg ? `<div class="t-media-item w-100 ${blurClass}" onclick="if(this.classList.contains('t-spoiler')){this.classList.remove('t-spoiler'); event.stopPropagation();} else {openLightbox(this.querySelector('img').src);}"><img src="${escapeHtml(coverImg)}" alt="Cover Article"></div>` : "";
+                let coverHtml = coverImg ? `<div class="t-media-item w-100 ${blurClass}" onclick="if(this.classList.contains('t-spoiler')){this.classList.remove('t-spoiler'); event.stopPropagation();} else {openLightbox(this.querySelector('img').src);}"><img loading="lazy" decoding="async" src="${escapeHtml(coverImg)}" alt="Cover Article"></div>` : "";
                 let articleTargetParam = dTagValue ? `d=${encodeURIComponent(dTagValue)}&author=${ev.pubkey}` : `id=${ev.id}`;
                 let finalSummaryHtml = `<div class="t-feed-content mt-2 ${blurClass}" onclick="this.classList.remove('t-spoiler'); this.style.cursor='text';">${escapeHtml(summary || ev.content.substring(0, 180) + '...')}</div>`;
 

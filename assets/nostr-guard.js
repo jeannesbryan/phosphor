@@ -22,7 +22,7 @@
 (function (global) {
     'use strict';
 
-    var TOOLS_URL = 'https://cdn.jsdelivr.net/npm/nostr-tools@2.24.1/+esm';
+    var TOOLS_URL = '/assets/vendor/nostr-tools-2.24.1.esm.js';
     var HEX64 = /^[0-9a-f]{64}$/;
     var HEX128 = /^[0-9a-f]{128}$/;
 
