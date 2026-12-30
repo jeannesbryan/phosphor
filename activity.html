@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#030303">
     <title>Phosphor - Activity Tracker</title>
     <meta name="description" content="Phosphor Activity - Parse GPX and broadcast sports tracking stats to the Nostr network.">
@@ -32,19 +34,26 @@
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-note.js?v=20261230a"></script>
     <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
-    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230e"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
     <script src="/assets/nostr-session.js?v=20261230a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261230a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
+    <script src="/assets/nostr-login.js?v=20261230b"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230b"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261230a"></script>
+    <script src="/assets/nostr-relay.js?v=20261230b"></script>
+    <script src="/assets/vendor/qrcode-generator-1.4.4.js?v=20261230b"></script>
+    <script src="/assets/nostr-pointer.js?v=20261230b"></script>
+    <script src="/assets/nostr-composer.js?v=20261230b"></script>
+    <script src="/assets/nostr-actions.js?v=20261230b"></script>
+    <script src="/assets/nostr-profile-edit.js?v=20261230b"></script>
+
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -73,7 +82,7 @@
     <script>
         let RELAYS = []; let currentUserPubkey = localStorage.getItem('phosphor_pubkey') || null; let relayStatusMap = {}; let relayPool = null; let activeSockets = [];
         const navLoginBtn = document.getElementById('navLoginBtn'); const navUnlockBtn = document.getElementById('navUnlockBtn'); const navBookmarkBtn = document.getElementById('navBookmarkBtn'); const navNotifBtn = document.getElementById('navNotifBtn'); const logoutBtn = document.getElementById('logoutBtn'); const relayStatusBtn = document.getElementById('relayStatusBtn'); const relayModal = document.getElementById('relayModal'); const relayListContainer = document.getElementById('relayListContainer'); const editorContainer = document.getElementById('editorContainer');
-        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); await checkLocalSessions(); updateAuthState(); connectMultiRelays(); } catch (e) {} }
+        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); window.__phosphorRelays = RELAYS; await checkLocalSessions(); updateAuthState(); connectMultiRelays(); } catch (e) {} }
         function setupLocalNostrMock(pubkeyHex, secretKeyBytes, nostrTools) {
             /* Rule lives in assets/nostr-session.js. */
             return window.NostrSession.installLocalSigner(pubkeyHex, secretKeyBytes, nostrTools);

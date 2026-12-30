@@ -182,12 +182,65 @@
         });
     }
 
+    /* Turn a publish() result into the sentence the reader sees.
+       "Written to 4 sockets" used to be reported as success even when every
+       relay refused the event. */
+    function describePublish(result, verb) {
+        var accepted = result && Array.isArray(result.accepted) ? result.accepted.length : 0;
+        var sent = result && typeof result.sent === 'number' ? result.sent : 0;
+        var label = verb || 'Event';
+        if (!sent) return { ok: false, message: '> ERROR: No relay was connected.' };
+        if (!accepted) {
+            var reason = result.rejected && result.rejected[0] && result.rejected[0].reason;
+            return { ok: false, message: '> ERROR: No relay stored this ' + String(label).toLowerCase() + '.' + (reason ? ' ' + reason : '') };
+        }
+        return { ok: true, message: '> SUCCESS: ' + label + ' stored by ' + accepted + ' of ' + sent + ' relays.' };
+    }
+
+    /* Publish, optionally fan out, then tell the reader what the relays said. */
+    function broadcast(sockets, signed, opts) {
+        opts = opts || {};
+        return publish(sockets, signed, opts).then(function (result) {
+            if (typeof opts.fanout === 'function') {
+                try { opts.fanout(signed); } catch (e) { /* fanout is extra reach, not the verdict */ }
+            }
+            var verdict = describePublish(result, opts.verb);
+            result.ok = verdict.ok;
+            result.message = verdict.message;
+            if (opts.tell !== false && global.alert) global.alert(verdict.message);
+            return result;
+        });
+    }
+
+    /* Several events in order (an edit is a deletion plus a replacement).
+       The verdict is the last event's, because that is the note the reader keeps. */
+    function broadcastMany(sockets, events, opts) {
+        opts = opts || {};
+        var list = Array.isArray(events) ? events.filter(Boolean) : [];
+        var chain = Promise.resolve({ sent: 0, accepted: [], rejected: [], silent: [], ok: false });
+        list.forEach(function (signed, i) {
+            chain = chain.then(function () {
+                var last = i === list.length - 1;
+                return broadcast(sockets, signed, {
+                    timeoutMs: opts.timeoutMs,
+                    verb: opts.verb,
+                    fanout: last ? opts.fanout : null,
+                    tell: last ? opts.tell : false
+                });
+            });
+        });
+        return chain;
+    }
+
     var api = {
         relayLabel: relayLabel,
         connectingLabel: connectingLabel,
         createPool: createPool,
         connectRelay: connectRelay,
-        publish: publish
+        publish: publish,
+        describePublish: describePublish,
+        broadcast: broadcast,
+        broadcastMany: broadcastMany
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

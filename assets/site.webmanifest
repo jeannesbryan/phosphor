@@ -37,5 +37,14 @@
   ],
   "theme_color": "#030303",
   "background_color": "#030303",
-  "display": "standalone"
+  "display": "standalone",
+  "share_target": {
+    "action": "/?share=1",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  }
 }

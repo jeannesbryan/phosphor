@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    var FIELDS = ['postContentInput', 'replyContentInput', 'quoteContentInput', 'editContentInput'];
+    var FIELDS = ['postContentInput', 'replyContentInput', 'quoteContentInput', 'editContentInput', 'articleContent'];
     var SEARCH_RELAYS = ['wss://search.nos.today', 'wss://relay.nostr.band'];
     var chosen = {};   // token (without @) -> pubkey
 

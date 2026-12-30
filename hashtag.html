@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#030303">
     <title>Phosphor - Hashtag</title>
     <meta name="description" content="Phosphor - Notes and articles for a Nostr hashtag.">
@@ -43,17 +45,23 @@
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
     <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
-    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230e"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
-    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261230b"></script>
     <script src="/assets/nostr-feeds.js?v=20261229a"></script>
     <script src="/assets/nostr-session.js?v=20261230a"></script>
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
-    <script src="/assets/nostr-login.js?v=20261230a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
+    <script src="/assets/nostr-login.js?v=20261230b"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230b"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
-    <script src="/assets/nostr-relay.js?v=20261230a"></script>
-    <script src="/assets/nostr-outbox.js?v=20261230a"></script>
+    <script src="/assets/nostr-relay.js?v=20261230b"></script>
+    <script src="/assets/nostr-outbox.js?v=20261230b"></script>
+    <script src="/assets/vendor/qrcode-generator-1.4.4.js?v=20261230b"></script>
+    <script src="/assets/nostr-pointer.js?v=20261230b"></script>
+    <script src="/assets/nostr-composer.js?v=20261230b"></script>
+    <script src="/assets/nostr-actions.js?v=20261230b"></script>
+    <script src="/assets/nostr-profile-edit.js?v=20261230b"></script>
+
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <script src="/assets/nostr-card.js?v=20261116a"></script>
     <script src="/assets/form-utils.js?v=20261017i"></script>
@@ -340,7 +348,7 @@
                 let res = await fetch('config.json');
                 let config = await res.json();
                 let savedRelays = localStorage.getItem('phosphor_user_relays');
-                RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay');
+                RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); window.__phosphorRelays = RELAYS;
                 if (window.NostrNote) window.NostrNote.setRelays(RELAYS);
                 await checkLocalSessions();
                 updateAuthState();

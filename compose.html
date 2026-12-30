@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#030303">
     <title>Phosphor - Compose Article</title>
     <meta name="description" content="Phosphor Compose - Write and broadcast long-form articles to the Nostr network.">
@@ -31,20 +33,28 @@
     <script src="/assets/nostr-util.js?v=20261116a"></script>
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
+    <script src="/assets/nostr-note.js?v=20261230a"></script>
+    <script src="/assets/nostr-mention.js?v=20261230b"></script>
     <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
-    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230e"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
     <script src="/assets/nostr-session.js?v=20261230a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261230a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
+    <script src="/assets/nostr-login.js?v=20261230b"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230b"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261230a"></script>
-    <script src="/assets/nostr-outbox.js?v=20261230a"></script>
+    <script src="/assets/nostr-relay.js?v=20261230b"></script>
+    <script src="/assets/nostr-outbox.js?v=20261230b"></script>
+    <script src="/assets/vendor/qrcode-generator-1.4.4.js?v=20261230b"></script>
+    <script src="/assets/nostr-pointer.js?v=20261230b"></script>
+    <script src="/assets/nostr-composer.js?v=20261230b"></script>
+    <script src="/assets/nostr-actions.js?v=20261230b"></script>
+    <script src="/assets/nostr-profile-edit.js?v=20261230b"></script>
+
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -161,7 +171,7 @@
         const titleInput = document.getElementById('articleTitle'); const slugInput = document.getElementById('articleSlug'); const coverInput = document.getElementById('articleCover'); const tagsInput = document.getElementById('articleTags'); const summaryInput = document.getElementById('articleSummary'); const contentTextarea = document.getElementById('articleContent'); const publishBtn = document.getElementById('publishBtn');
         const urlParams = new URLSearchParams(window.location.search); const editIdentifier = urlParams.get('d'); const editAuthor = urlParams.get('author');
 
-        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); let savedBlossom = localStorage.getItem('phosphor_user_blossom'); RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); BLOSSOM_SERVERS = NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom'); await checkLocalSessions(); updateAuthState(); connectMultiRelays(); if (editIdentifier && editAuthor) { loadArticleForEditing(editIdentifier, editAuthor); } } catch (e) { alert("> ERROR: Missing config.json"); } }
+        async function loadConfig() { try { let res = await fetch('config.json'); let config = await res.json(); let savedRelays = localStorage.getItem('phosphor_user_relays'); let savedBlossom = localStorage.getItem('phosphor_user_blossom'); RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); window.__phosphorRelays = RELAYS; BLOSSOM_SERVERS = NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom'); await checkLocalSessions(); updateAuthState(); connectMultiRelays(); if (editIdentifier && editAuthor) { loadArticleForEditing(editIdentifier, editAuthor); } } catch (e) { alert("> ERROR: Missing config.json"); } }
         function setupLocalNostrMock(pubkeyHex, secretKeyBytes, nostrTools) {
             /* Rule lives in assets/nostr-session.js. */
             return window.NostrSession.installLocalSigner(pubkeyHex, secretKeyBytes, nostrTools);
@@ -238,12 +248,14 @@
 
         publishBtn.addEventListener('click', async function() {
             if (!currentUserPubkey || !window.nostr) return alert('> ERROR: Not logged in.');
-            const title = titleInput.value.trim(); const slug = slugInput.value.trim(); const content = contentTextarea.value.trim(); const cover = coverInput.value.trim(); const summary = summaryInput.value.trim(); const tagsRaw = tagsInput.value;
+            const title = titleInput.value.trim(); const slug = slugInput.value.trim(); let content = contentTextarea.value.trim(); const cover = coverInput.value.trim(); const summary = summaryInput.value.trim(); const tagsRaw = tagsInput.value;
             if (!title || !slug || !content) return alert('> ERROR: Title, Identifier, and Content are required.');
             let tags = [ ["d", slug], ["title", title], ["client", "Phosphor"] ];
             if (summary) tags.push(["summary", summary]); if (cover) tags.push(["image", cover]);
             if (tagsRaw) { let parsedTags = tagsRaw.split(',').map(t => t.trim().toLowerCase()).filter(t => t !== ""); parsedTags.forEach(t => tags.push(["t", t])); }
+            if (window.NostrMention && typeof NostrMention.expand === 'function') content = NostrMention.expand(content);
             let rawEvent = { kind: 30023, created_at: Math.floor(Date.now() / 1000), tags: tags, content: content, pubkey: currentUserPubkey };
+            if (window.NostrNote && typeof NostrNote.withContentTags === 'function') rawEvent = NostrNote.withContentTags(rawEvent);
             const idleLabel = editIdentifier ? '> UPDATE_ARTICLE' : '> BROADCAST_ARTICLE';
             try {
                 publishBtn.textContent = '> SIGNING...'; publishBtn.disabled = true;

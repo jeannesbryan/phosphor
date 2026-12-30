@@ -164,6 +164,34 @@
                 });
             },
 
+            /* Client-initiated NIP-46: Phosphor shows a nostrconnect URI and waits. */
+            nostrconnect: function (relays, onUri) {
+                var connect = deps.connectNostr
+                    || (global.NostrBunker && typeof global.NostrBunker.loginNostrConnect === 'function'
+                        ? function (opts) { return global.NostrBunker.loginNostrConnect(opts); }
+                        : null);
+                if (!connect) return Promise.resolve(fail('> ERROR: Bunker module is not loaded.'));
+                return Promise.resolve().then(function () {
+                    return connect({ relays: relays || [], onUri: onUri, timeoutMs: 120000 });
+                }).then(function (result) {
+                    if (!result || !result.ok || !result.pubkey || !result.clientSkHex) {
+                        return fail('> ERROR: Signer connection failed.');
+                    }
+                    writeSession(storage, session, {
+                        write: {
+                            'phosphor_pubkey': result.pubkey,
+                            'phosphor_bunker_uri': result.uri || '',
+                            'phosphor_bunker_sk': result.clientSkHex || ''
+                        },
+                        keep: ['phosphor_pubkey', 'phosphor_bunker_uri', 'phosphor_bunker_sk'],
+                        dropSession: true
+                    });
+                    return { ok: true, pubkey: result.pubkey, message: '> SIGNER CONNECTED.' };
+                }).catch(function () {
+                    return fail('> ERROR: Signer connection failed.');
+                });
+            },
+
             /* A pasted secret key, encrypted with a password before it is stored. */
             nsec: function (input, password) {
                 if (!input || !password) return Promise.resolve(fail('> ERROR: Both NSEC and Password are required.'));
@@ -315,6 +343,81 @@
         var wired = 0;
         function count(id) { if (doc.getElementById(id)) wired++; }
 
+        function installNostrConnect(doc, flows, ui) {
+            var view = doc.getElementById('viewBunker');
+            if (!view || doc.getElementById('nostrConnectBtn')) return;
+            var start = doc.createElement('button');
+            start.type = 'button';
+            start.id = 'nostrConnectBtn';
+            start.className = 't-btn w-100 mt-3';
+            start.textContent = '> CONNECT_WITH_SIGNER';
+            var panel = doc.createElement('div');
+            panel.id = 'nostrConnectPanel';
+            panel.className = 'hidden mt-3';
+            var status = doc.createElement('p');
+            status.className = 'text-muted fs-small';
+            status.textContent = 'Open this in Amber, or scan the QR from another device.';
+            var qr = doc.createElement('div');
+            qr.id = 'nostrConnectQr';
+            qr.className = 'text-center mb-2';
+            var uriBox = doc.createElement('textarea');
+            uriBox.id = 'nostrConnectUri';
+            uriBox.className = 't-editor-textarea';
+            uriBox.rows = 3;
+            uriBox.readOnly = true;
+            var openBtn = doc.createElement('a');
+            openBtn.id = 'nostrConnectOpen';
+            openBtn.className = 't-btn w-100 mt-2';
+            openBtn.textContent = '> OPEN_SIGNER';
+            openBtn.setAttribute('rel', 'noopener');
+            panel.appendChild(status);
+            panel.appendChild(qr);
+            panel.appendChild(uriBox);
+            panel.appendChild(openBtn);
+            view.appendChild(start);
+            view.appendChild(panel);
+
+            start.addEventListener('click', function () {
+                start.textContent = '> WAITING_FOR_SIGNER...';
+                var relays = [];
+                try {
+                    var cfg = global.__phosphorRelays;
+                    if (Array.isArray(cfg)) relays = cfg.slice();
+                } catch (e) {}
+                if (!relays.length) relays = ['wss://relay.damus.io', 'wss://nos.lol'];
+                flows.nostrconnect(relays, function (uri) {
+                    panel.classList.remove('hidden');
+                    uriBox.value = uri;
+                    openBtn.href = uri;
+                    qr.textContent = '';
+                    if (typeof global.qrcode === 'function') {
+                        try {
+                            var code = global.qrcode(0, 'M');
+                            code.addData(uri);
+                            code.make();
+                            qr.innerHTML = code.createSvgTag(3, 2);
+                        } catch (e) { qr.textContent = ''; }
+                    }
+                }).then(function (result) {
+                    if (!result || !result.ok) {
+                        ui.notify((result && result.message) || '> ERROR: Signer connection failed.');
+                        start.textContent = '> CONNECT_WITH_SIGNER';
+                        return;
+                    }
+                    if (result.pubkey) ui.setPubkey(result.pubkey);
+                    if (typeof ui.onSuccess === 'function') {
+                        try { ui.onSuccess(result); } catch (e) {}
+                    }
+                    ui.closeModal('loginModal');
+                    ui.notify(result.message);
+                    ui.after(ui.reload, 500);
+                }).catch(function () {
+                    ui.notify('> ERROR: Signer connection failed.');
+                    start.textContent = '> CONNECT_WITH_SIGNER';
+                });
+            });
+        }
+
         run('extLoginBtn', '> AUTHORIZING...', '> AUTHORIZE_EXTENSION', function () { return flows.extension(); });
         count('extLoginBtn');
 
@@ -322,6 +425,15 @@
             return flows.bunker(value('bunkerInput'));
         });
         count('bunkerLoginBtn');
+
+        installNostrConnect(doc, flows, {
+            notify: notify,
+            reload: reload,
+            after: after,
+            setPubkey: setPubkey,
+            onSuccess: onSuccess,
+            closeModal: closeModal
+        });
 
         run('nsecLoginBtn', '> PROCESSING...', '> ENCRYPT & LOGIN', function () {
             return flows.nsec(value('nsecInput'), value('nsecPassword'));

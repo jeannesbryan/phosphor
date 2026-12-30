@@ -884,6 +884,108 @@
         };
         section.appendChild(saveBtn);
         container.appendChild(section);
+        renderBlossomEditor(container, opts);
+    }
+
+    /* Kind 10063 media servers, edited next to the relay list. */
+    function renderBlossomEditor(container, opts) {
+        if (!container || !opts || !opts.userPubkey || !opts.canEdit) return;
+        var doc = container.ownerDocument;
+        var stored = [];
+        try {
+            var raw = opts.storage && opts.storage.getItem('phosphor_user_blossom');
+            stored = global.NostrGuard ? global.NostrGuard.userList(raw, [], 'blossom') : [];
+        } catch (e) { stored = []; }
+        var servers = stored.slice();
+
+        var section = doc.createElement('div');
+        section.className = 'mt-3 pt-3';
+        section.style.borderTop = '1px dashed var(--t-green)';
+        var hdr = doc.createElement('div');
+        hdr.className = 'fs-small font-bold text-success mb-2';
+        hdr.textContent = '> BLOSSOM_MEDIA_SERVERS (KIND 10063)';
+        section.appendChild(hdr);
+        var listBox = doc.createElement('div');
+        section.appendChild(listBox);
+
+        function redraw() {
+            listBox.textContent = '';
+            servers.forEach(function (url, idx) {
+                var r = doc.createElement('div');
+                r.className = 'd-flex justify-content-between align-items-center py-1 fs-small gap-2';
+                var span = doc.createElement('span');
+                span.style.wordBreak = 'break-all';
+                span.textContent = url;
+                var del = doc.createElement('button');
+                del.type = 'button';
+                del.className = 't-btn t-btn-sm danger';
+                del.textContent = '[x]';
+                del.onclick = function () { servers.splice(idx, 1); redraw(); };
+                r.appendChild(span);
+                r.appendChild(del);
+                listBox.appendChild(r);
+            });
+        }
+        redraw();
+
+        var addRow = doc.createElement('div');
+        addRow.className = 'd-flex gap-2 mt-2 flex-wrap';
+        var input = doc.createElement('input');
+        input.type = 'text';
+        input.className = 't-input';
+        input.style.flex = '1';
+        input.placeholder = 'https://blossom.example.com';
+        var addBtn = doc.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 't-btn t-btn-sm';
+        addBtn.textContent = '[+ ADD]';
+        addBtn.onclick = function () {
+            var clean = global.NostrGuard ? global.NostrGuard.safeBlossomServer(input.value) : null;
+            if (!clean) { if (global.alert) global.alert('> ERROR: Enter a valid https:// Blossom server.'); return; }
+            if (servers.indexOf(clean) === -1) { servers.push(clean); input.value = ''; redraw(); }
+        };
+        addRow.appendChild(input);
+        addRow.appendChild(addBtn);
+        section.appendChild(addRow);
+
+        var saveBtn = doc.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 't-btn t-btn-sm w-100 mt-2';
+        saveBtn.textContent = '> BROADCAST_KIND_10063';
+        saveBtn.onclick = function () {
+            if (!servers.length) { if (global.alert) global.alert('> ERROR: Keep at least one Blossom server.'); return; }
+            if (typeof opts.sign !== 'function') { if (global.alert) global.alert('> ERROR: Unlock or connect a signer first.'); return; }
+            var prevAt = 0;
+            try { prevAt = parseInt(opts.storage.getItem('phosphor_user_blossom_at') || '0', 10) || 0; } catch (e) {}
+            var tpl = {
+                kind: 10063,
+                created_at: Math.max(Math.floor(Date.now() / 1000), prevAt + 1),
+                tags: servers.map(function (s) { return ['server', /^https?:/i.test(s) ? s : 'https://' + s]; }),
+                content: '',
+                pubkey: opts.userPubkey
+            };
+            saveBtn.disabled = true;
+            Promise.resolve(opts.sign(tpl)).then(function (signed) {
+                var pub = (global.NostrRelay && global.NostrRelay.publish)
+                    ? global.NostrRelay.publish(opts.sockets || [], signed)
+                    : Promise.resolve({ accepted: [] });
+                return pub.then(function (r) {
+                    saveBtn.disabled = false;
+                    var accepted = (r.accepted && r.accepted.length) || 0;
+                    if (!accepted) {
+                        if (global.alert) global.alert('> ERROR: No relay stored the Blossom list.');
+                        return;
+                    }
+                    if (opts.storage && global.NostrGuard) global.NostrGuard.applyNetworkPrefs(signed, opts.userPubkey, opts.storage);
+                    if (global.alert) global.alert('> BLOSSOM LIST PUBLISHED (' + accepted + ' relays acknowledged).');
+                });
+            }).catch(function () {
+                saveBtn.disabled = false;
+                if (global.alert) global.alert('> ERROR: Failed to sign or publish kind 10063.');
+            });
+        };
+        section.appendChild(saveBtn);
+        container.appendChild(section);
     }
 
     var api = {
@@ -899,7 +1001,8 @@
         pickCoveringRelays: pickCoveringRelays,
         extractRecipientPubkeys: extractRecipientPubkeys,
         createOutbox: createOutbox,
-        renderRelayModal: renderRelayModal
+        renderRelayModal: renderRelayModal,
+        renderBlossomEditor: renderBlossomEditor
     };
 
     if (typeof module !== 'undefined' && module.exports) module.exports = api;

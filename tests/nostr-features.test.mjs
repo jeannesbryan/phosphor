@@ -170,7 +170,8 @@ eq('an uncopied invoice stays', toast.durationOf('> ZAP INVOICE:\nlnbc10u1pjqqqq
 for (const p of readdirSync(root).filter(f => f.endsWith('.html'))) {
     const s = read(p);
     ok(p + ' loads toasts and badge', s.includes('nostr-toast.js') && s.includes('nostr-hub.js') && s.includes('nostr-notify.js'));
-    eq(p + ' tags every new note', (s.match(/withContentTags\(rawEvent\)/g) || []).length, (s.match(/NostrImeta\.finalize\(/g) || []).length);
+    if (p === 'compose.html') ok(p + ' tags mentions on articles', s.includes('withContentTags(rawEvent)'));
+    else eq(p + ' tags every new note', (s.match(/withContentTags\(rawEvent\)/g) || []).length, (s.match(/NostrImeta\.finalize\(/g) || []).length);
     if (s.includes('function openRawModal')) ok(p + ' loads seen-on', s.includes('nostr-seen.js'));
 }
 

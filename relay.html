@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#030303">
     <title>Phosphor - Relay Feed</title>
     
@@ -66,23 +68,29 @@
     <script src="/assets/nostr-toast.js?v=20261229a"></script>
     <script src="/assets/nostr-hub.js?v=20261229a"></script>
     <script src="/assets/nostr-reconnect.js?v=20261230a"></script>
-    <script src="/assets/nostr-mobile.js?v=20261230a"></script>
+    <script src="/assets/nostr-mobile.js?v=20261230e"></script>
     <script src="/assets/nostr-notify.js?v=20261229a"></script>
-    <script src="/assets/nostr-mention.js?v=20261229a"></script>
+    <script src="/assets/nostr-mention.js?v=20261230b"></script>
     <script src="/assets/nostr-seen.js?v=20261229a"></script>
     <!-- Local session restore, one rule for all nine pages. -->
     <script src="/assets/nostr-session.js?v=20261230a"></script>
     <!-- Session state and the shared navigation, one rule for nine pages. -->
     <script src="/assets/nostr-auth-state.js?v=20261116a"></script>
     <!-- The five login flows, one implementation for nine pages. -->
-    <script src="/assets/nostr-login.js?v=20261230a"></script>
-    <script src="/assets/nostr-bunker.js?v=20261230a"></script>
+    <script src="/assets/nostr-login.js?v=20261230b"></script>
+    <script src="/assets/nostr-bunker.js?v=20261230b"></script>
     <script src="/assets/nostr-mute.js?v=20261227a"></script>
     <!-- Reach events older than the newest 60 on this relay. -->
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
     <!-- Relay connection bookkeeping: status map, label, NIP-42 wiring. -->
-    <script src="/assets/nostr-relay.js?v=20261230a"></script>
-    <script src="/assets/nostr-outbox.js?v=20261230a"></script>
+    <script src="/assets/nostr-relay.js?v=20261230b"></script>
+    <script src="/assets/nostr-outbox.js?v=20261230b"></script>
+    <script src="/assets/vendor/qrcode-generator-1.4.4.js?v=20261230b"></script>
+    <script src="/assets/nostr-pointer.js?v=20261230b"></script>
+    <script src="/assets/nostr-composer.js?v=20261230b"></script>
+    <script src="/assets/nostr-actions.js?v=20261230b"></script>
+    <script src="/assets/nostr-profile-edit.js?v=20261230b"></script>
+
     <!-- NIP-50 single-relay full-text search + client-side precision filter. -->
     <script src="/assets/nostr-search.js?v=20261230a"></script>
 </head>
@@ -506,7 +514,7 @@
             try {
                 await initDB(); let res = await fetch('config.json'); let config = await res.json();
                 let savedRelays = localStorage.getItem('phosphor_user_relays'); let savedBlossom = localStorage.getItem('phosphor_user_blossom');
-                RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); BLOSSOM_SERVERS = NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom');
+                RELAYS = NostrGuard.userList(savedRelays, config.relays || [], 'relay'); window.__phosphorRelays = RELAYS; BLOSSOM_SERVERS = NostrGuard.userList(savedBlossom, config.blossom_servers || [], 'blossom');
                 /* Optional override; an empty array turns profile indexes off. */
                 if (Array.isArray(config.profile_relays)) PROFILE_RELAYS = config.profile_relays.slice();
                 /* The explored relay is read from, but it is not one of the user's
@@ -628,7 +636,7 @@
         uploadQuoteMediaBtn.addEventListener('click', () => quoteMediaUploadInput.click()); quoteMediaUploadInput.addEventListener('change', (e) => { handleMediaUpload(Array.from(e.target.files), uploadQuoteMediaBtn, quoteContentInput); e.target.value = ''; });
 
         async function copyNaddr(kind, pubkey, identifier) { try { const nostrTools = await import('/assets/vendor/nostr-tools-2.24.1.esm.js'); let naddr = nostrTools.nip19.naddrEncode({ kind: parseInt(kind), pubkey: pubkey, identifier: identifier }); navigator.clipboard.writeText(`nostr:${naddr}`); alert(`> SUCCESS: Copied to clipboard!\n\nnostr:${naddr}`); } catch (e) { alert('> ERROR: Failed to encode NIP-19 naddr.'); } }
-        function copyThreadLink(id) { let baseUrl = window.location.origin + window.location.pathname.replace(/\/[^\/]*$/, '/'); let threadUrl = baseUrl + 'thread.html?id=' + id; navigator.clipboard.writeText(threadUrl); alert('> LINK COPIED TO CLIPBOARD:\n\n' + threadUrl); }
+        function copyThreadLink(id) { let baseUrl = window.location.origin + window.location.pathname.replace(/\/[^\/]*$/, '/'); let threadUrl = (window.NostrPointer ? NostrPointer.threadUrl(id) : (baseUrl + 'thread.html?id=' + id)); navigator.clipboard.writeText(threadUrl); alert('> LINK COPIED TO CLIPBOARD:\n\n' + threadUrl); }
         function copyRawJson() { let textToCopy = rawEventContent.textContent; navigator.clipboard.writeText(textToCopy).then(() => { alert("> SUCCESS: Raw JSON copied to clipboard!"); }).catch(err => { alert("> ERROR: Failed to copy."); }); }
         function timeAgo(unixTimestamp) { return window.NostrUtil.timeAgo(unixTimestamp); }
         function openLightbox(imgSrc) { return window.NostrUtil.openLightbox(imgSrc); }
@@ -659,7 +667,7 @@
             let isBookmarked = myBookmarks.has(eventId);
             let next = myBookmarkStore.edit({ tag: 'e', value: eventId, add: !isBookmarked });
             let rawEvent = { kind: NostrSets.KIND_BOOKMARKS, created_at: next.created_at, tags: next.tags, content: next.content, pubkey: currentUserPubkey };
-            try { let signedEvent = await window.nostr.signEvent(rawEvent); myBookmarkStore.commit(signedEvent); if (!isBookmarked) myBookmarks.add(eventId); else myBookmarks.delete(eventId); activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); } }); document.querySelectorAll(`.bookmark-btn[data-id="${eventId}"]`).forEach(btn => { btn.textContent = myBookmarks.has(eventId) ? '[b] saved' : '[b] save'; }); } catch (e) { alert('> ERROR: Failed to sign bookmark event.'); }
+            try { let signedEvent = await window.nostr.signEvent(rawEvent); myBookmarkStore.commit(signedEvent); if (!isBookmarked) myBookmarks.add(eventId); else myBookmarks.delete(eventId); await window.NostrRelay.broadcast(activeSockets, signedEvent, { verb: "Event", tell: false }); document.querySelectorAll(`.bookmark-btn[data-id="${eventId}"]`).forEach(btn => { btn.textContent = myBookmarks.has(eventId) ? '[b] saved' : '[b] save'; }); } catch (e) { alert('> ERROR: Failed to sign bookmark event.'); }
         }
 
         async function likeEvent(eventId) {
@@ -673,7 +681,7 @@
             window.NostrLike.init({
                 pubkey: currentUserPubkey,
                 relays: OWN_RELAYS,
-                send: (ev) => { activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(["EVENT", ev])); }); },
+                send: (ev) => window.NostrRelay.publish(activeSockets, ev),
                 onCount: (targetId, delta) => { initMetrics(targetId); metricsCache[targetId].likes = Math.max(0, metricsCache[targetId].likes + delta); updateMetricsUI(targetId); }
             });
         }
@@ -682,7 +690,7 @@
             let ev = eventsCache[eventId]; if (!ev) return; if (!currentUserPubkey || !window.nostr) return alert('> ERROR: Not logged in!'); if (repostedEvents.has(eventId)) return alert('> ERROR: You have already reposted this event.'); if (!confirm('> Repost this content to your timeline?')) return;
             let rawEvent = { kind: 6, created_at: Math.floor(Date.now() / 1000), tags: [["e", ev.id, "", "mention"], ["p", ev.pubkey, ""]], content: JSON.stringify(ev), pubkey: currentUserPubkey };
             if (ev.kind === 30023) { let dTag = ev.tags.find(t => t[0] === 'd'); if (dTag) { rawEvent.tags.push(["a", `${ev.kind}:${ev.pubkey}:${dTag[1]}`, ""]); rawEvent.kind = 16; } }
-            try { let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); repostedEvents.add(eventId); initMetrics(eventId); metricsCache[eventId].processed.add(signedEvent.id); metricsCache[eventId].reposts++; updateMetricsUI(eventId); alert(`> SUCCESS: Reposted to ${sentCount} relays!`); } catch (err) { alert('> ERROR: Failed to broadcast repost.'); }
+            try { let signedEvent = await window.nostr.signEvent(rawEvent); let pub = await window.NostrRelay.broadcast(activeSockets, signedEvent, { verb: "Event", tell: false }); let sentCount = (pub.accepted && pub.accepted.length) || 0; if (!sentCount) { alert('> ERROR: No relay stored this event.'); try { if (typeof sendQuoteBtn !== 'undefined' && sendQuoteBtn) sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (e) {} try { if (typeof sendReplyBtn !== 'undefined' && sendReplyBtn) sendReplyBtn.textContent = '> POST_REPLY'; } catch (e) {} try { if (typeof sendEditBtn !== 'undefined' && sendEditBtn) sendEditBtn.textContent = '> UPDATE_EVENT'; } catch (e) {} return; } repostedEvents.add(eventId); initMetrics(eventId); metricsCache[eventId].processed.add(signedEvent.id); metricsCache[eventId].reposts++; updateMetricsUI(eventId); alert(`> SUCCESS: Repost stored by ${sentCount} relays.`); } catch (err) { alert('> ERROR: Failed to broadcast repost.'); }
         }
 
         function updatePostUI(pubkey) { let info = profileCache[pubkey]; if (!info || info.pending) return; document.querySelectorAll(`.author-${pubkey}`).forEach(el => { el.textContent = info.name; }); document.querySelectorAll(`.handle-${pubkey}`).forEach(el => { el.innerHTML = info.handleLine || info.handle || `@${pubkey.substring(0, 8)}`; if (window.NostrNip05) window.NostrNip05.applyTo(el, info.nip05, pubkey); }); document.querySelectorAll(`.avatar-${pubkey}`).forEach(el => { if (info.picture) { el.innerHTML = `<img loading="lazy" decoding="async" src="${escapeHtml(info.picture)}" alt="Avatar">`; } }); }
@@ -968,12 +976,12 @@
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, [targetWsUrl].concat(OWN_RELAYS)); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
             rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
-            try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedEvent])); sentCount++; } }); alert(`> QUOTE SUCCESS: Broadcasted to ${sentCount} relays!`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; eventsCache[signedEvent.id] = signedEvent; renderEvent(signedEvent); } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
+            try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let pub = await window.NostrRelay.broadcast(activeSockets, signedEvent, { verb: "Event", tell: false }); let sentCount = (pub.accepted && pub.accepted.length) || 0; if (!sentCount) { alert('> ERROR: No relay stored this event.'); try { if (typeof sendQuoteBtn !== 'undefined' && sendQuoteBtn) sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (e) {} try { if (typeof sendReplyBtn !== 'undefined' && sendReplyBtn) sendReplyBtn.textContent = '> POST_REPLY'; } catch (e) {} try { if (typeof sendEditBtn !== 'undefined' && sendEditBtn) sendEditBtn.textContent = '> UPDATE_EVENT'; } catch (e) {} return; } alert(`> QUOTE SUCCESS: Stored by ${sentCount} relays.`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; eventsCache[signedEvent.id] = signedEvent; renderEvent(signedEvent); } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
 
         sendEditBtn.addEventListener('click', async function() {
             let newText = editContentInput.value.trim(); if (!newText || !editTargetEvent || !currentUserPubkey || !window.nostr) return;
-            try { sendEditBtn.textContent = '> SIGNING...'; let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent); let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; newEvent = window.NostrNote.withContentTags(newEvent, editTargetEvent); let signedNewEvent = await window.nostr.signEvent(newEvent); let sentCount = 0; activeSockets.forEach(sock => { if (sock && sock.readyState === WebSocket.OPEN) { sock.send(JSON.stringify(["EVENT", signedDelEvent])); sock.send(JSON.stringify(["EVENT", signedNewEvent])); sentCount++; } }); alert(`> EDIT SUCCESS: Updated to ${sentCount} relays!`); let oldCard = document.getElementById(`reply-${editTargetEvent.id}`); if (oldCard) oldCard.remove(); if (eventsCache[editTargetEvent.id]) { delete eventsCache[editTargetEvent.id]; } eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT'; renderEvent(signedNewEvent); } catch (err) { alert('> ERROR: Failed to update event.'); sendEditBtn.textContent = '> UPDATE_EVENT'; }
+            try { sendEditBtn.textContent = '> SIGNING...'; let delEvent = { kind: 5, created_at: Math.floor(Date.now() / 1000), tags: [["e", editTargetEvent.id]], content: "Edited by user", pubkey: currentUserPubkey }; let signedDelEvent = await window.nostr.signEvent(delEvent); let newEvent = { kind: editTargetEvent.kind, created_at: Math.floor(Date.now() / 1000), tags: editTargetEvent.tags, content: newText, pubkey: currentUserPubkey }; newEvent = window.NostrNote.withContentTags(newEvent, editTargetEvent); let signedNewEvent = await window.nostr.signEvent(newEvent); let pub = await window.NostrRelay.broadcastMany(activeSockets, [signedDelEvent, signedNewEvent], { verb: "Edit", tell: false }); let sentCount = (pub.accepted && pub.accepted.length) || 0; if (!sentCount) { alert('> ERROR: No relay stored this event.'); try { if (typeof sendQuoteBtn !== 'undefined' && sendQuoteBtn) sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (e) {} try { if (typeof sendReplyBtn !== 'undefined' && sendReplyBtn) sendReplyBtn.textContent = '> POST_REPLY'; } catch (e) {} try { if (typeof sendEditBtn !== 'undefined' && sendEditBtn) sendEditBtn.textContent = '> UPDATE_EVENT'; } catch (e) {} return; } alert(`> EDIT SUCCESS: Edit stored by ${sentCount} relays.`); let oldCard = document.getElementById(`reply-${editTargetEvent.id}`); if (oldCard) oldCard.remove(); if (eventsCache[editTargetEvent.id]) { delete eventsCache[editTargetEvent.id]; } eventsCache[signedNewEvent.id] = signedNewEvent; closeEditModal(); sendEditBtn.textContent = '> UPDATE_EVENT'; renderEvent(signedNewEvent); } catch (err) { alert('> ERROR: Failed to update event.'); sendEditBtn.textContent = '> UPDATE_EVENT'; }
         });
 
         window.addEventListener('DOMContentLoaded', initRelayStream);

@@ -53,6 +53,36 @@
 
     /* bunker://<remote-signer-pubkey>?relay=wss://...&secret=...
        The host is the remote signer, never assumed to be the user. */
+    function randomSecret() {
+        var bytes = new Uint8Array(8);
+        if (global.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+        else for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+        return hexFromBytes(bytes);
+    }
+
+    /* nostrconnect://<client-pubkey>?relay=...&secret=...&name=Phosphor
+       The client starts the connection; the signer answers. */
+    function buildNostrConnectUri(opts) {
+        opts = opts || {};
+        var pk = String(opts.clientPubkey || '').toLowerCase();
+        if (!HEX64.test(pk)) return { ok: false, reason: 'pubkey' };
+        var relays = (opts.relays || []).filter(isRelayUrl);
+        if (!relays.length) return { ok: false, reason: 'relay' };
+        var secret = opts.secret || randomSecret();
+        var params = [];
+        relays.forEach(function (r) { params.push('relay=' + encodeURIComponent(r)); });
+        params.push('secret=' + encodeURIComponent(secret));
+        params.push('name=' + encodeURIComponent(opts.name || CLIENT_META.name));
+        params.push('url=' + encodeURIComponent(opts.url || CLIENT_META.url));
+        params.push('perms=' + encodeURIComponent(opts.perms || 'sign_event,get_public_key,nip44_encrypt,nip44_decrypt'));
+        return { ok: true, uri: 'nostrconnect://' + pk + '?' + params.join('&'), secret: secret, relays: relays, clientPubkey: pk };
+    }
+
+    function bunkerUriFrom(remotePubkey, relays) {
+        var params = (relays || []).map(function (r) { return 'relay=' + encodeURIComponent(r); });
+        return 'bunker://' + remotePubkey + (params.length ? '?' + params.join('&') : '');
+    }
+
     function parseBunkerUri(input) {
         var raw = typeof input === 'string' ? input.trim() : '';
         if (raw.indexOf('bunker://') !== 0) return { ok: false, reason: 'scheme' };
@@ -346,6 +376,91 @@
         });
     }
 
+    /* Client-initiated NIP-46: show a nostrconnect URI, wait for the signer's
+       connect response, then learn the user pubkey the same way bunker login does. */
+    function loginNostrConnect(opts) {
+        opts = opts || {};
+        var load = opts.loadTools || defaultLoadTools;
+        var relays = (opts.relays || []).filter(isRelayUrl);
+        if (!relays.length) return Promise.resolve({ ok: false, reason: 'relay' });
+        var timeoutMs = typeof opts.timeoutMs === 'number' ? opts.timeoutMs : 120000;
+        return Promise.resolve().then(load).then(function (tools) {
+            var key = opts.clientKey || generateClientKey(tools);
+            var built = buildNostrConnectUri({
+                clientPubkey: key.pk,
+                relays: relays,
+                secret: opts.secret,
+                name: opts.name,
+                url: opts.url,
+                perms: opts.perms
+            });
+            if (!built.ok) return { ok: false, reason: built.reason };
+            if (typeof opts.onUri === 'function') opts.onUri(built.uri);
+            var openSocket = opts.openSocket || function (url) { return new WebSocket(url); };
+            var sockets = [];
+            var closed = false;
+            function closeAll() {
+                closed = true;
+                sockets.forEach(function (sock) { try { sock.close(); } catch (e) {} });
+            }
+            return new Promise(function (resolve) {
+                var timer = setTimeout(function () {
+                    closeAll();
+                    resolve({ ok: false, reason: 'timeout' });
+                }, timeoutMs);
+                function onFrame(event) {
+                    if (closed) return;
+                    var data;
+                    try { data = JSON.parse(event.data); } catch (e) { return; }
+                    if (!data || data[0] !== 'EVENT' || !data[2]) return;
+                    var ev = data[2];
+                    if (ev.kind !== KIND || !HEX64.test(String(ev.pubkey || ''))) return;
+                    var tags = Array.isArray(ev.tags) ? ev.tags : [];
+                    var addressed = tags.some(function (t) { return Array.isArray(t) && t[0] === 'p' && t[1] === key.pk; });
+                    if (!addressed) return;
+                    var dec = decryptContent(tools, key.sk, ev.pubkey, ev.content);
+                    if (!dec.ok) return;
+                    var msg;
+                    try { msg = JSON.parse(dec.plain); } catch (e) { return; }
+                    if (!msg || msg.result !== built.secret) return;
+                    clearTimeout(timer);
+                    closeAll();
+                    var uri = bunkerUriFrom(ev.pubkey, built.relays);
+                    restore({
+                        uri: uri,
+                        clientSkHex: key.hex,
+                        loadTools: function () { return Promise.resolve(tools); },
+                        openSocket: opts.openSocket,
+                        timeoutMs: opts.requestTimeoutMs || 25000,
+                        onAuthUrl: opts.onAuthUrl
+                    }).then(function (result) {
+                        if (!result.ok) { resolve(result); return; }
+                        resolve({
+                            ok: true,
+                            pubkey: result.pubkey,
+                            clientSkHex: key.hex,
+                            uri: uri,
+                            client: result.client
+                        });
+                    });
+                }
+                built.relays.forEach(function (url) {
+                    var sock = openSocket(url);
+                    sockets.push(sock);
+                    sock.onmessage = onFrame;
+                    var sub = function () {
+                        try { sock.send(JSON.stringify(['REQ', 'nip46-nc-' + randomId(), { kinds: [KIND], '#p': [key.pk] }])); }
+                        catch (e) {}
+                    };
+                    if (sock.readyState === 1) sub();
+                    else sock.onopen = sub;
+                });
+            });
+        }).catch(function (err) {
+            return { ok: false, reason: String(err && err.message || err) };
+        });
+    }
+
     function restore(opts) {
         opts = opts || {};
         var parsed = parseBunkerUri(opts.uri);
@@ -382,8 +497,11 @@
     var api = {
         KIND: KIND,
         parseBunkerUri: parseBunkerUri,
+        buildNostrConnectUri: buildNostrConnectUri,
+        bunkerUriFrom: bunkerUriFrom,
         createClient: createClient,
         login: login,
+        loginNostrConnect: loginNostrConnect,
         restore: restore,
         installSigner: installSigner,
         hexFromBytes: hexFromBytes,

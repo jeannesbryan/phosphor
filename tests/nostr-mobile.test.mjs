@@ -169,6 +169,11 @@ eq('secondary actions fold', [
     mob.secondaryLabel({ href: 'compose.html?d=1' })
 ], ['Bookmark', 'Remove bookmark', 'Quote', 'Relays holding this', 'Edit']);
 eq('primary actions stay', ['likeEvent(1)', 'repostEvent(1)', 'openReplyThread(1)', 'openQuoteModal(1)'].map(o => mob.secondaryLabel({ onclick: o, text: '[reply]' })), [null, null, null, null]);
+eq('share stays on the card', mob.secondaryLabel({ onclick: "shareNote('x')", text: '[share]' }), null);
+eq('folded actions are grouped', ['Bookmark', 'Copy link', 'Mute account', 'View raw event'].map(mob.secondaryGroup), ['Note', 'Copy', 'Account', 'Details']);
+eq('a left swipe advances the tab', mob.swipeTab(['following', 'global', 'search'], 'following', -80), 'global');
+eq('a short swipe keeps the tab', mob.swipeTab(['following', 'global', 'search'], 'following', -20), 'following');
+eq('the last tab stays put', mob.swipeTab(['following', 'global', 'search'], 'search', -80), 'search');
 eq('page names', ['/', '/index.html', '/thread', '/thread.html'].map(mob.pageName), ['index', 'index', 'thread', 'thread']);
 eq('badge', ['[NOTIFICATIONS (3)]', '[NOTIFICATIONS (99+)]', '[NOTIFICATIONS]'].map(mob.badgeCount), ['3', '99+', '']);
 eq('back fallback', [
@@ -261,6 +266,7 @@ for (const p of readdirSync(root).filter(f => f.endsWith('.html'))) {
     const at = s.indexOf('nostr-reconnect.js');
     ok(p + ' loads reconnect before relays', at > 0 && at < s.indexOf('nostr-relay.js'));
     ok(p + ' loads the phone module', s.includes('nostr-mobile.js'));
+    ok(p + ' draws under the notch', s.includes('viewport-fit=cover'));
     ok(p + ' has no CDN nostr-tools', !/cdn\.jsdelivr\.net\/npm\/nostr-tools/.test(s));
     ok(p + ' offers updates', s.includes('PhosphorMobile.offerUpdate()'));
     ok(p + ' keeps no bare page socket', !/let socket = new WebSocket\(url\)/.test(s));
