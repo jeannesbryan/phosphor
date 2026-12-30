@@ -94,6 +94,92 @@
             if (Object.prototype.hasOwnProperty.call(write, k)) return;
             storage.removeItem(k);
         });
+        if (!Object.prototype.hasOwnProperty.call(write, 'phosphor_new_account') && storage) {
+            storage.removeItem('phosphor_new_account');
+        }
+    }
+
+    var PUBLIC_BLOSSOM = ['blossom.primal.net', 'blossom.ditto.pub', 'blossom.data.haus'];
+    var DEFAULT_RELAYS = ['wss://strfry.jeannesbryan.my.id', 'wss://relay.damus.io', 'wss://nos.lol', 'wss://relay.primal.net'];
+
+    function publicBlossomList(list) {
+        var src = Array.isArray(list) && list.length ? list : PUBLIC_BLOSSOM;
+        var out = [];
+        src.forEach(function (s) {
+            var host = String(s || '').replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+            if (!host || host === 'blossom.jeannesbryan.my.id') return;
+            if (out.indexOf(s) === -1) out.push(s);
+        });
+        return out.length ? out : PUBLIC_BLOSSOM.slice();
+    }
+
+    function writeNewAccountNetwork(storage, config) {
+        config = config || {};
+        var relays = Array.isArray(config.relays) && config.relays.length ? config.relays.slice() : DEFAULT_RELAYS.slice();
+        var blossom = publicBlossomList(config.blossom_servers);
+        try {
+            storage.setItem('phosphor_user_relays', JSON.stringify(relays));
+            storage.setItem('phosphor_user_blossom', JSON.stringify(blossom));
+        } catch (e) {}
+        return { relays: relays, blossom: blossom };
+    }
+
+    function announceNewAccount(opts) {
+        opts = opts || {};
+        var storage = opts.storage || global.localStorage;
+        var pubkey = '';
+        try { pubkey = storage.getItem('phosphor_pubkey') || ''; } catch (e) { return Promise.resolve({ ok: false }); }
+        var pending = '';
+        try { pending = storage.getItem('phosphor_new_account') || ''; } catch (e) {}
+        if (!pubkey || pending !== pubkey) return Promise.resolve({ ok: false, reason: 'idle' });
+        var nostr = opts.nostr || global.nostr;
+        if (!nostr || typeof nostr.signEvent !== 'function') return Promise.resolve({ ok: false, reason: 'locked' });
+
+        var relays = [];
+        var blossom = [];
+        try { relays = JSON.parse(storage.getItem('phosphor_user_relays') || '[]'); } catch (e) { relays = []; }
+        try { blossom = JSON.parse(storage.getItem('phosphor_user_blossom') || '[]'); } catch (e) { blossom = []; }
+        if (!relays.length) relays = DEFAULT_RELAYS.slice();
+        blossom = publicBlossomList(blossom);
+
+        var hub = opts.hub || global.NostrHub;
+        var wait = hub && hub.waitForSockets ? hub.waitForSockets(8000) : Promise.resolve([]);
+        return wait.then(function (entries) {
+            var sockets = (entries || []).map(function (e) { return e.socket || e; }).filter(Boolean);
+            if (!sockets.length) return { ok: false, reason: 'offline' };
+            var now = Math.floor(Date.now() / 1000);
+            var relayTpl = global.NostrOutbox && global.NostrOutbox.buildRelayListEvent
+                ? global.NostrOutbox.buildRelayListEvent(relays.map(function (url) { return { url: url, mode: 'both' }; }), { pubkey: pubkey })
+                : { kind: 10002, created_at: now, tags: relays.map(function (url) { return ['r', url]; }), content: '', pubkey: pubkey };
+            var blossomTpl = {
+                kind: 10063,
+                created_at: now,
+                tags: blossom.map(function (s) { return ['server', /^https?:/i.test(s) ? s : 'https://' + s]; }),
+                content: '',
+                pubkey: pubkey
+            };
+            return Promise.resolve(nostr.signEvent(relayTpl)).then(function (signedRelays) {
+                return Promise.resolve(nostr.signEvent(blossomTpl)).then(function (signedBlossom) {
+                    var publish = global.NostrRelay && global.NostrRelay.publish
+                        ? function (ev) { return global.NostrRelay.publish(sockets, ev); }
+                        : function () { return Promise.resolve({ accepted: [] }); };
+                    return publish(signedRelays).then(function (relayRes) {
+                        return publish(signedBlossom).then(function (blossomRes) {
+                            var ok = relayRes && relayRes.accepted && relayRes.accepted.length
+                                && blossomRes && blossomRes.accepted && blossomRes.accepted.length;
+                            if (ok) {
+                                try { storage.removeItem('phosphor_new_account'); } catch (e) {}
+                                if (global.NostrGuard && global.NostrGuard.applyNetworkPrefs) {
+                                    global.NostrGuard.applyNetworkPrefs(signedRelays, pubkey, storage);
+                                    global.NostrGuard.applyNetworkPrefs(signedBlossom, pubkey, storage);
+                                }
+                            }
+                            return { ok: !!ok, relays: relayRes, blossom: blossomRes };
+                        });
+                    });
+                });
+            });
+        }).catch(function () { return { ok: false, reason: 'failed' }; });
     }
 
     function defaultLoadTools() {
@@ -248,6 +334,59 @@
                Sets the pubkey as well as the temporary key. Bug 2 was exactly the
                omission of that line on one page: without it the restore cannot
                install a signer, so unlocking silently did nothing. */
+            /* Make a new key on this device. Nothing is stored until the reader
+               confirms they saved the backup. */
+            prepareAccount: function (password, confirm) {
+                if (!password) return Promise.resolve(fail('> ERROR: Password required.'));
+                if (password.length < 8) return Promise.resolve(fail('> ERROR: Use at least 8 characters.'));
+                if (confirm !== undefined && password !== confirm) return Promise.resolve(fail('> ERROR: The two passwords do not match.'));
+                return Promise.resolve().then(loadTools).then(function (m) {
+                    if (!m.nostrTools || typeof m.nostrTools.generateSecretKey !== 'function') {
+                        return fail('> ERROR: Key tools failed to load.');
+                    }
+                    var skBytes = m.nostrTools.generateSecretKey();
+                    var pubkey = m.nostrTools.getPublicKey(skBytes);
+                    var nip19 = m.nostrTools.nip19;
+                    return {
+                        ok: true,
+                        draft: {
+                            skBytes: skBytes,
+                            pubkey: pubkey,
+                            nsec: nip19.nsecEncode(skBytes),
+                            npub: nip19.npubEncode(pubkey),
+                            ncryptsec: m.nip49.encrypt(skBytes, password)
+                        }
+                    };
+                }).catch(function () {
+                    return fail('> ERROR: Could not create a key.');
+                });
+            },
+
+            /* Store the new key the same way an nsec login does, after backup. */
+            commitAccount: function (draft, confirmed) {
+                if (!confirmed) return Promise.resolve(fail('> ERROR: Save the nsec and ncryptsec before continuing.'));
+                if (!draft || !draft.skBytes || !draft.pubkey || !draft.ncryptsec) {
+                    return Promise.resolve(fail('> ERROR: Create the account again.'));
+                }
+                return Promise.resolve().then(loadTools).then(function (m) {
+                    signer(draft.pubkey, draft.skBytes, m.nostrTools);
+                    writeSession(storage, session, {
+                        write: {
+                            'phosphor_pubkey': draft.pubkey,
+                            'phosphor_ncryptsec': draft.ncryptsec,
+                            'phosphor_privkey_temp': hexFromBytes(draft.skBytes),
+                            'phosphor_new_account': draft.pubkey
+                        },
+                        keep: ['phosphor_pubkey', 'phosphor_ncryptsec'],
+                        dropSession: false
+                    });
+                    writeNewAccountNetwork(storage, deps.config);
+                    return { ok: true, pubkey: draft.pubkey, message: '> ACCOUNT CREATED. SAVE THE BACKUP, THEN SET YOUR PROFILE.' };
+                }).catch(function () {
+                    return fail('> ERROR: Could not store the new account.');
+                });
+            },
+
             unlock: function (password) {
                 var stored = storage ? storage.getItem('phosphor_ncryptsec') : null;
                 if (!password) return Promise.resolve(fail('> ERROR: Password required.'));
@@ -293,7 +432,8 @@
             session: opts.session || global.sessionStorage,
             loadTools: opts.loadTools,
             installSigner: opts.installSigner,
-            getExtension: opts.getExtension
+            getExtension: opts.getExtension,
+            config: opts.config
         });
 
         function value(id) {
@@ -435,6 +575,28 @@
             closeModal: closeModal
         });
 
+        installCreateAccount(doc, flows, {
+            notify: notify,
+            reload: reload,
+            after: after,
+            setPubkey: setPubkey,
+            onSuccess: onSuccess,
+            closeModal: closeModal,
+            storage: opts.storage || global.localStorage
+        });
+
+        (function retryAnnounce(left) {
+            announceNewAccount({ storage: opts.storage || global.localStorage }).then(function (result) {
+                if (result && result.ok) {
+                    notify('> DEFAULT RELAYS AND MEDIA SERVERS PUBLISHED.');
+                    return;
+                }
+                if (left > 0 && result && (result.reason === 'locked' || result.reason === 'offline')) {
+                    after(function () { retryAnnounce(left - 1); }, 500);
+                }
+            });
+        })(16);
+
         run('nsecLoginBtn', '> PROCESSING...', '> ENCRYPT & LOGIN', function () {
             return flows.nsec(value('nsecInput'), value('nsecPassword'));
         });
@@ -453,6 +615,98 @@
         return wired;
     }
 
+    function installCreateAccount(doc, flows, ui) {
+        if (!doc || typeof doc.createElement !== 'function' || typeof doc.querySelector !== 'function') return;
+        var modal = doc.getElementById('loginModal');
+        var row = modal && modal.querySelector('.d-flex.gap-2');
+        if (!modal || !row || doc.getElementById('tabCreate')) return;
+
+        var tab = doc.createElement('button');
+        tab.type = 'button';
+        tab.id = 'tabCreate';
+        tab.className = 't-btn t-btn-sm ghost';
+        tab.textContent = '[ CREATE ]';
+        tab.addEventListener('click', function () {
+            if (global.NostrSession) global.NostrSession.switchLoginTab('create', doc);
+        });
+        row.appendChild(tab);
+
+        var view = doc.createElement('div');
+        view.id = 'viewCreate';
+        view.className = 'hidden';
+        view.innerHTML = '<p class="text-muted fs-small mb-3">Create a new Nostr account on this device. You will get a private key that only you hold.</p>'
+            + '<div id="createAccountForm">'
+            + '<label class="t-form-label">password</label>'
+            + '<input type="password" id="createPassword" class="t-input mb-2" placeholder="At least 8 characters">'
+            + '<label class="t-form-label">confirm password</label>'
+            + '<input type="password" id="createPasswordConfirm" class="t-input" placeholder="Repeat the password">'
+            + '<button type="button" id="createAccountBtn" class="t-btn w-100 mt-3">> CREATE_ACCOUNT</button>'
+            + '</div>'
+            + '<div id="createAccountBackup" class="hidden">'
+            + '<p class="text-muted fs-small mb-2">Save these now. If you lose the nsec, the account cannot be recovered.</p>'
+            + '<label class="t-form-label">npub</label>'
+            + '<textarea id="createNpub" class="t-editor-textarea mb-2" rows="2" readonly></textarea>'
+            + '<label class="t-form-label">nsec</label>'
+            + '<textarea id="createNsec" class="t-editor-textarea mb-2" rows="2" readonly></textarea>'
+            + '<label class="t-form-label">ncryptsec</label>'
+            + '<textarea id="createNcryptsec" class="t-editor-textarea mb-2" rows="3" readonly></textarea>'
+            + '<label class="fs-small"><input type="checkbox" id="createSavedConfirm"> I saved the nsec and ncryptsec</label>'
+            + '<button type="button" id="createAccountFinishBtn" class="t-btn w-100 mt-3">> I_SAVED_THE_BACKUP</button>'
+            + '</div>';
+        var cancel = modal.querySelector('.text-right');
+        if (cancel && cancel.parentNode) cancel.parentNode.insertBefore(view, cancel);
+        else modal.appendChild(view);
+
+        var draft = null;
+        var createBtn = doc.getElementById('createAccountBtn');
+        var finishBtn = doc.getElementById('createAccountFinishBtn');
+        createBtn.addEventListener('click', function () {
+            createBtn.textContent = '> CREATING...';
+            var password = (doc.getElementById('createPassword') || {}).value || '';
+            var confirm = (doc.getElementById('createPasswordConfirm') || {}).value || '';
+            return flows.prepareAccount(password, confirm).then(function (result) {
+                createBtn.textContent = '> CREATE_ACCOUNT';
+                if (!result || !result.ok) {
+                    ui.notify((result && result.message) || '> ERROR: Could not create a key.');
+                    return;
+                }
+                draft = result.draft;
+                doc.getElementById('createNpub').value = draft.npub;
+                doc.getElementById('createNsec').value = draft.nsec;
+                doc.getElementById('createNcryptsec').value = draft.ncryptsec;
+                doc.getElementById('createAccountForm').classList.add('hidden');
+                doc.getElementById('createAccountBackup').classList.remove('hidden');
+            });
+        });
+        finishBtn.addEventListener('click', function () {
+            var box = doc.getElementById('createSavedConfirm');
+            finishBtn.textContent = '> SAVING...';
+            var loadConfig = ui.storage && typeof fetch === 'function'
+                ? fetch('/config.json').then(function (r) { return r.json(); }).catch(function () { return {}; })
+                : Promise.resolve({});
+            return loadConfig.then(function (config) {
+                return flows.commitAccount(draft, !!(box && box.checked)).then(function (result) {
+                    if (result && result.ok) writeNewAccountNetwork(ui.storage, config);
+                    return result;
+                });
+            }).then(function (result) {
+                finishBtn.textContent = '> I_SAVED_THE_BACKUP';
+                if (!result || !result.ok) {
+                    ui.notify((result && result.message) || '> ERROR: Could not store the new account.');
+                    return;
+                }
+                draft = null;
+                if (result.pubkey) ui.setPubkey(result.pubkey);
+                if (typeof ui.onSuccess === 'function') {
+                    try { ui.onSuccess(result); } catch (e) {}
+                }
+                ui.closeModal('loginModal');
+                ui.notify(result.message);
+                ui.after(ui.reload, 500);
+            });
+        });
+    }
+
     var api = {
         TOOLS_URL: TOOLS,
         NIP49_URL: NIP49,
@@ -461,6 +715,9 @@
         writeSession: writeSession,
         createFlows: createFlows,
         wireLoginUI: wireLoginUI,
+        announceNewAccount: announceNewAccount,
+        publicBlossomList: publicBlossomList,
+        writeNewAccountNetwork: writeNewAccountNetwork,
         ALL_KEYS: ALL_KEYS
     };
 

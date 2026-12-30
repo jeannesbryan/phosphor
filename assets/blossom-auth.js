@@ -57,7 +57,10 @@
     var MAX_FILES = 4;
     /* Authorization token lifetime: enough for one PUT, no more. */
     var AUTH_TTL_SECONDS = 60;
-    var DEFAULT_SERVER = 'https://blossom.jeannesbryan.my.id';
+    var OPERATOR_PUBKEY = '16bce6ed5b498e1f794a6d2f1b494e08f6f188a41733d4915eec6c2520b39ac7';
+    var OPERATOR_BLOSSOM = 'blossom.jeannesbryan.my.id';
+    var PUBLIC_SERVERS = ['blossom.primal.net', 'blossom.ditto.pub', 'blossom.data.haus'];
+    var DEFAULT_SERVER = 'https://blossom.primal.net';
     var UPLOAD_LABEL = '[ MEDIA (0/4) ]';
 
     function bytesToHex(bytes) {
@@ -77,6 +80,30 @@
         return c.subtle.digest('SHA-256', arrayBuffer).then(function (buf) {
             return bytesToHex(new Uint8Array(buf));
         });
+    }
+
+    function blossomHost(server) {
+        return String(server || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+    }
+
+    function isOperatorBlossom(server) {
+        return blossomHost(server) === OPERATOR_BLOSSOM;
+    }
+
+    /* Servers this pubkey may upload to. The operator host accepts only the
+       operator key, so every other account skips it and uses the public list. */
+    function serversForUpload(servers, pubkey, fallbackServer) {
+        var out = [];
+        var mine = String(pubkey || '') === OPERATOR_PUBKEY;
+        (Array.isArray(servers) ? servers : []).forEach(function (s) {
+            var host = blossomHost(s);
+            if (!host) return;
+            if (!mine && isOperatorBlossom(s)) return;
+            if (out.indexOf(s) === -1) out.push(s);
+        });
+        if (!out.length && fallbackServer && (mine || !isOperatorBlossom(fallbackServer))) out.push(fallbackServer);
+        if (!out.length) PUBLIC_SERVERS.forEach(function (s) { out.push(s); });
+        return out;
     }
 
     /* "blossom.example.com" -> "https://blossom.example.com/upload".
@@ -212,15 +239,16 @@
             return Promise.resolve(result);
         }
 
-        var endpoint = uploadEndpointFor((config.servers || [])[0], config.fallbackServer);
-        result.endpoint = endpoint;
+        var servers = serversForUpload(config.servers, config.pubkey, config.fallbackServer);
+        result.endpoint = uploadEndpointFor(servers[0], config.fallbackServer);
 
         var chain = Promise.resolve();
         list.forEach(function (file, i) {
             chain = chain.then(function () {
                 if (btnElement) btnElement.textContent = '[ UPLOADING ' + (i + 1) + '/' + list.length + '... ]';
-                return uploadFile(file, {
-                    uploadEndpoint: endpoint,
+                return uploadFileToServers(file, {
+                    servers: servers,
+                    fallbackServer: config.fallbackServer,
                     pubkey: config.pubkey,
                     sign: config.sign,
                     fetchImpl: config.fetchImpl,
@@ -230,6 +258,7 @@
                 }).then(function (res) {
                     if (res.ok) {
                         result.uploaded.push(res.url);
+                        result.endpoint = res.endpoint || result.endpoint;
                         if (textareaElement) {
                             textareaElement.value += (textareaElement.value ? '\n' : '') + res.url;
                         }
@@ -266,18 +295,54 @@
             });
     }
 
+    /* Try each allowed server until one stores the file. A 403 on the first
+       host used to end the upload even when the next host would have accepted it. */
+    function uploadFileToServers(file, opts) {
+        opts = opts || {};
+        var servers = serversForUpload(opts.servers, opts.pubkey, opts.fallbackServer);
+        var last = { ok: false, status: 0, error: 'no blossom server' };
+        var chain = Promise.resolve();
+        servers.forEach(function (server) {
+            chain = chain.then(function () {
+                if (last.ok) return last;
+                return uploadFile(file, {
+                    uploadEndpoint: uploadEndpointFor(server, opts.fallbackServer),
+                    pubkey: opts.pubkey,
+                    sign: opts.sign,
+                    fetchImpl: opts.fetchImpl,
+                    cryptoImpl: opts.cryptoImpl,
+                    btoaImpl: opts.btoaImpl,
+                    now: opts.now
+                }).then(function (res) {
+                    last = res;
+                    return last;
+                }).catch(function (err) {
+                    last = { ok: false, status: 0, error: String(err && err.message || err) };
+                    return last;
+                });
+            });
+        });
+        return chain.then(function () { return last; });
+    }
+
     return {
         AUTH_KIND: AUTH_KIND,
         AUTH_CONTENT: AUTH_CONTENT,
         AUTH_TTL_SECONDS: AUTH_TTL_SECONDS,
         MAX_FILES: MAX_FILES,
         DEFAULT_SERVER: DEFAULT_SERVER,
+        OPERATOR_PUBKEY: OPERATOR_PUBKEY,
+        OPERATOR_BLOSSOM: OPERATOR_BLOSSOM,
+        PUBLIC_SERVERS: PUBLIC_SERVERS,
         bytesToHex: bytesToHex,
         sha256Hex: sha256Hex,
+        blossomHost: blossomHost,
+        serversForUpload: serversForUpload,
         uploadEndpointFor: uploadEndpointFor,
         buildAuthEvent: buildAuthEvent,
         encodeAuthHeader: encodeAuthHeader,
         uploadFile: uploadFile,
+        uploadFileToServers: uploadFileToServers,
         describeFile: describeFile,
         uploadSelectedFiles: uploadSelectedFiles
     };

@@ -188,6 +188,32 @@ await auth.uploadSelectedFiles([fakeFile('e.jpg', 'w')], btn, ta, {
 });
 eq('empty servers -> use the fallback', seen[0].url, 'https://cadangan.example/upload');
 
+ok('a stranger skips the operator blossom',
+    JSON.stringify(auth.serversForUpload(['blossom.jeannesbryan.my.id', 'blossom.primal.net'], 'b2'.repeat(32)))
+        === JSON.stringify(['blossom.primal.net']));
+eq('the operator keeps the operator blossom',
+    auth.serversForUpload(['blossom.jeannesbryan.my.id', 'blossom.primal.net'], auth.OPERATOR_PUBKEY)[0],
+    'blossom.jeannesbryan.my.id');
+
+seen = [];
+const hopFetch = (url, opts) => {
+    seen.push({ url, opts });
+    if (url.indexOf('first.example') !== -1) {
+        return Promise.resolve({ ok: false, status: 403, text: () => Promise.resolve('no') });
+    }
+    return Promise.resolve({
+        ok: true, status: 201,
+        json: () => Promise.resolve({ url: 'https://blossom.example/' + 'e5'.repeat(32) + '.jpg' })
+    });
+};
+const hop = await auth.uploadFileToServers(fakeFile('hop.jpg', 'h'), {
+    servers: ['https://first.example', 'https://second.example'],
+    pubkey: 'b2'.repeat(32), sign: signer, fetchImpl: hopFetch
+});
+ok('a rejected first server falls through to the next', hop.ok);
+eq('the second server is the one that stored the file', hop.endpoint, 'https://second.example/upload');
+eq('both servers were tried', seen.length, 2);
+
 /* ---------------------------------------------------------------- 3. PAGES */
 const PAGES = ['index.html', 'thread.html', 'notes.html', 'notifications.html',
                'bookmark.html', 'relay.html', 'profile.html'];

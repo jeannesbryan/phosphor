@@ -42,7 +42,10 @@ const fakeTools = {
        returning null would exercise a path the library never takes. */
     nip19: { decode: (s) => { const d = nip27.bech32Decode(s);
         if (!d) throw new Error('invalid bech32');
-        return { type: d.hrp, data: new Uint8Array(d.bytes) }; } },
+        return { type: d.hrp, data: new Uint8Array(d.bytes) }; },
+        nsecEncode: () => 'nsec1created',
+        npubEncode: () => 'npub1created' },
+    generateSecretKey: () => new Uint8Array(32).fill(9),
     getPublicKey: () => PUB
 };
 const fakeNip49 = {
@@ -238,6 +241,27 @@ function flows(over) {
     const r = await h.f.nsec(SECRET_HEX, 'pass');
     eq('a failed import is a friendly failure', r.ok, false);
 }
+{
+    const h = flows();
+    eq('a short create password is refused', (await h.f.prepareAccount('short', 'short')).ok, false);
+    eq('mismatched create passwords are refused', (await h.f.prepareAccount('longenough', 'different1')).ok, false);
+    const made = await h.f.prepareAccount('longenough', 'longenough');
+    ok('prepareAccount returns a draft', made.ok && made.draft && made.draft.nsec === 'nsec1created');
+    eq('prepareAccount stores nothing yet', h.store.getItem('phosphor_pubkey'), null);
+    eq('commit without backup confirmation is refused', (await h.f.commitAccount(made.draft, false)).ok, false);
+    const done = await h.f.commitAccount(made.draft, true);
+    ok('commitAccount stores the new account', done.ok);
+    eq('the new pubkey is stored', h.store.getItem('phosphor_pubkey'), PUB);
+    eq('the encrypted key is stored', h.store.getItem('phosphor_ncryptsec'), 'ncryptsec1:longenough');
+    eq('the announce flag is the new pubkey', h.store.getItem('phosphor_new_account'), PUB);
+    ok('the default blossom list skips the operator host',
+        JSON.parse(h.store.getItem('phosphor_user_blossom')).every(s => String(s).indexOf('jeannesbryan') === -1));
+    ok('the default relay list includes the operator relay',
+        JSON.parse(h.store.getItem('phosphor_user_relays')).indexOf('wss://strfry.jeannesbryan.my.id') !== -1);
+}
+eq('public blossom drops the operator host',
+    login.publicBlossomList(['blossom.jeannesbryan.my.id', 'blossom.primal.net']),
+    ['blossom.primal.net']);
 
 // ------------------------------------------------------- wireLoginUI
 /* The wiring is exercised with a fake document, because "one call per page" is the

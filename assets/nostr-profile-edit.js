@@ -88,7 +88,10 @@
                 var chosen = file.files && file.files[0];
                 file.value = '';
                 if (!chosen || !global.BlossomAuth) return;
-                global.BlossomAuth.uploadFile(chosen, {
+                var upload = global.BlossomAuth.uploadFileToServers || global.BlossomAuth.uploadFile;
+                upload(chosen, {
+                    servers: opts.servers || [],
+                    fallbackServer: opts.fallbackServer,
                     uploadEndpoint: global.BlossomAuth.uploadEndpointFor((opts.servers || [])[0], opts.fallbackServer),
                     pubkey: opts.pubkey,
                     sign: opts.sign
@@ -162,10 +165,14 @@
                 servers: (function () {
                     try {
                         var raw = global.localStorage.getItem('phosphor_user_blossom');
-                        return global.NostrGuard ? global.NostrGuard.userList(raw, [], 'blossom') : [];
+                        var list = global.NostrGuard ? global.NostrGuard.userList(raw, [], 'blossom') : [];
+                        if (global.BlossomAuth && global.BlossomAuth.serversForUpload) {
+                            return global.BlossomAuth.serversForUpload(list, pubkey, 'https://blossom.primal.net');
+                        }
+                        return list;
                     } catch (e) { return []; }
                 })(),
-                fallbackServer: 'https://blossom.jeannesbryan.my.id',
+                fallbackServer: 'https://blossom.primal.net',
                 sign: function (ev) { return global.nostr.signEvent(ev); }
             });
         });

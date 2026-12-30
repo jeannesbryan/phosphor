@@ -12,7 +12,7 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Notifications & Mentions:** Dedicated hub to monitor replies, comments, mentions, reposts, reactions and incoming zaps targeting your node. Likes on the same note are grouped, the list can be filtered by type, and the menu shows how many are unread.
 *   **@Mentions & Automatic Tags:** Mentions render as `@name`. Typing `@` in a composer or in the article editor suggests accounts, followed ones first. Published notes get `t` tags for their hashtags and `p` tags for the people they mention.
 *   **Standard Bookmarks (NIP-51):** Publishes bookmarks to standard replaceable `kind: 10003` (`e` tags for notes and `a` tags for `30023` long-form articles) for cross-client interoperability with Amethyst, Damus, Primal, and Coracle, while transparently reading and migrating legacy `kind: 30003` (`d="bookmark"`) sets without losing relay hints or NIP-44 encrypted `.content`.
-*   **Versatile Authentication:** Supports NIP-07 browser extensions (nos2x, Alby), Secure Encrypted Keys (NIP-49 / ncryptsec), NIP-46 Remote Signers (`bunker://` paste, or a `nostrconnect://` QR / link that the signer opens), and Raw Private Keys (nsec/hex) using an internal client-side signer powered by `nostr-tools`.
+*   **Versatile Authentication:** Supports NIP-07 browser extensions (nos2x, Alby), Secure Encrypted Keys (NIP-49 / ncryptsec), NIP-46 Remote Signers (`bunker://` paste, or a `nostrconnect://` QR / link that the signer opens), and Raw Private Keys (nsec/hex) using an internal client-side signer powered by `nostr-tools`. `[ CREATE ]` makes a new key on the device, encrypts it with a password, and shows the nsec and ncryptsec once so they can be saved. A new account starts with the default relays plus public Blossom servers, then publishes kind 10002 and kind 10063.
 *   **Quoted Notes (NIP-18):** A note that quotes another one shows the quoted note as a compact card. The quoted note is fetched from the relay named in its `q` tag, which is often not one of your own relays.
 *   **GitHub Link Cards:** A link to a repository or file on github.com renders a small card with the repo name, description, stars, language and file path. Cached locally for 6 hours; if the API is unreachable or rate-limited, the link simply stays a link.
 *   **Open Graph Link Cards:** A news or article URL renders a card with the page title, site name, description and image. The browser cannot read those pages itself (they send no CORS header), so a Pages Function at `/og` fetches the HTML and returns only the preview fields. If the preview is missing, the original link stays.
@@ -95,11 +95,11 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 40 files, 3972 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 40 files, 3990 assertions
 
 node tests/nostr-guard.test.mjs         # 374 assertions
 node tests/nostr-note.test.mjs          # 265 assertions
-node tests/nostr-session.test.mjs       # 176 assertions
+node tests/nostr-session.test.mjs       # 177 assertions
 node tests/nostr-profile.test.mjs       # 206 assertions
 node tests/nostr-media-event.test.mjs   # 157 assertions
 node tests/nostr-sets.test.mjs          # 139 assertions
@@ -112,8 +112,8 @@ node tests/nostr-count.test.mjs         # 118 assertions
 node tests/nostr-report.test.mjs        # 117 assertions
 node tests/nostr-auth.test.mjs          # 114 assertions
 node tests/nostr-pulse-event.test.mjs   # 112 assertions
-node tests/nostr-login.test.mjs         # 114 assertions
-node tests/blossom-auth.test.mjs        # 100 assertions
+node tests/nostr-login.test.mjs         # 126 assertions
+node tests/blossom-auth.test.mjs        # 105 assertions
 node tests/nostr-features.test.mjs      # 97 assertions
 node tests/nostr-paginate.test.mjs      # 96 assertions
 node tests/nostr-relay.test.mjs         # 94 assertions

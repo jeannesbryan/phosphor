@@ -219,7 +219,7 @@ function fakeLoginDoc(present = true) {
 eq('an unknown tab is refused', sess.switchLoginTab('nope', fakeLoginDoc()), false);
 eq('a page with no login form returns false', sess.switchLoginTab('ext', fakeLoginDoc(false)), false);
 eq('no document returns false', sess.switchLoginTab('ext', null), false);
-eq('the tab list is the four known ones', sess.LOGIN_TABS, ['ext', 'bunker', 'nsec', 'ncryptsec']);
+eq('the tab list is the five known ones', sess.LOGIN_TABS, ['ext', 'bunker', 'nsec', 'ncryptsec', 'create']);
 
 // ----------------------------------------------------------- logout keys
 /* One definition of "what a logout clears". index.html adds phosphor_following,
@@ -238,7 +238,7 @@ ok('the standard keys include the NIP-05 cache',
 eq('extras are appended', sess.logoutKeys(['phosphor_page_extra']), sess.LOGOUT_KEYS.concat(['phosphor_page_extra']));
 /* Per-account data that outlived the session on a shared machine. */
 for (const k of ['phosphor_following', 'phosphor_user_relays', 'phosphor_user_relays_at',
-                 'phosphor_user_blossom', 'phosphor_user_blossom_at', 'myReports']) {
+                 'phosphor_user_blossom', 'phosphor_user_blossom_at', 'phosphor_new_account', 'myReports']) {
     ok('the standard keys include ' + k, sess.LOGOUT_KEYS.indexOf(k) !== -1);
 }
 {

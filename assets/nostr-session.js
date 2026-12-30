@@ -152,7 +152,7 @@
     /* The four login tabs. Was byte-identical in all nine pages, which is the only
        part of the login form that could be lifted safely (see the note in this
        file's header about the handlers). */
-    var LOGIN_TABS = ['ext', 'bunker', 'nsec', 'ncryptsec'];
+    var LOGIN_TABS = ['ext', 'bunker', 'nsec', 'ncryptsec', 'create'];
 
     function loginViewId(tab) { return 'view' + tab.charAt(0).toUpperCase() + tab.slice(1); }
     function loginTabId(tab) { return 'tab' + tab.charAt(0).toUpperCase() + tab.slice(1); }
@@ -211,6 +211,7 @@
         'phosphor_user_relays_at',
         'phosphor_user_blossom',
         'phosphor_user_blossom_at',
+        'phosphor_new_account',
         'myReports'
     ];
     /* Keys that carry the pubkey in their name: drafts are stored per account
