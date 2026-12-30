@@ -33,6 +33,10 @@ ok('searching an npub opens the profile', pointer.pageFor(NPUB).indexOf('profile
 ok('the profile share url uses npub', pointer.profileUrl(PK).indexOf('npub1') !== -1);
 ok('the thread share url uses nevent', pointer.threadUrl(NOTE_ID, PK, 1).indexOf('nevent1') !== -1);
 
+ok('the editor installs on profile.html', edit.isProfilePage('/profile.html'));
+ok('the editor also installs on the live /profile address', edit.isProfilePage('/profile'));
+ok('a trailing slash still counts as the profile page', edit.isProfilePage('/profile/'));
+ok('another page does not get the edit button', !edit.isProfilePage('/index.html'));
 eq('unknown profile fields survive an edit', edit.buildContent({ name: 'A', bot: true }, { name: 'B', about: 'hi' }).bot, true);
 eq('an emptied field is removed', edit.buildContent({ name: 'A', about: 'x' }, { name: 'A', about: '' }).about, undefined);
 eq('only image and video files are accepted', composer.filesFrom([{ type: 'image/png' }, { type: 'text/plain' }, { type: 'video/mp4' }]).length, 2);

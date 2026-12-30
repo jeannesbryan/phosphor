@@ -98,7 +98,7 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 42 files, 4037 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 42 files, 4041 assertions
 
 node tests/nostr-guard.test.mjs         # 376 assertions
 node tests/nostr-note.test.mjs          # 265 assertions
@@ -110,7 +110,7 @@ node tests/nostr-like.test.mjs          # 134 assertions
 node tests/nostr-embed.test.mjs         # 135 assertions
 node tests/nostr-imeta.test.mjs         # 122 assertions
 node tests/nostr-mobile.test.mjs        # 137 assertions
-node tests/nostr-pointer.test.mjs       # 33 assertions
+node tests/nostr-pointer.test.mjs       # 37 assertions
 node tests/nostr-count.test.mjs         # 118 assertions
 node tests/nostr-report.test.mjs        # 117 assertions
 node tests/nostr-auth.test.mjs          # 114 assertions

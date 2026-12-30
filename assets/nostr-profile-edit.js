@@ -187,10 +187,17 @@
         setInterval(sync, 1500);
     }
 
-    var api = { parse: parse, buildContent: buildContent, open: open, FIELDS: FIELDS };
+    /* Cloudflare Pages serves profile.html as /profile. The button has to
+       install on both addresses, or the live site never shows it. */
+    function isProfilePage(path) {
+        var name = String(path || '').split('#')[0].split('?')[0].replace(/\/+$/, '').split('/').pop();
+        return name === 'profile' || name === 'profile.html';
+    }
+
+    var api = { parse: parse, buildContent: buildContent, open: open, FIELDS: FIELDS, isProfilePage: isProfilePage };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     global.NostrProfileEdit = api;
-    if (global.document && /profile\.html/.test(String(global.location && global.location.pathname || ''))) {
+    if (global.document && isProfilePage(global.location && global.location.pathname)) {
         if (global.document.readyState === 'loading') global.document.addEventListener('DOMContentLoaded', installButton);
         else installButton();
     }

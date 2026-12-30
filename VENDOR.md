@@ -40,8 +40,8 @@ the CSS. `compose.html` also loads the JS.
    every reference in the lists below. Search the repo for the old
    filename before finishing.
 4. Replace the license file if the upstream license text changed.
-5. Bump `CACHE_NAME` in `sw.js` (`phosphor-shell-v17` becomes
-   `phosphor-shell-v18`, and so on). Static assets are cache-first, so a
+5. Bump `CACHE_NAME` in `sw.js` (`phosphor-shell-v18` becomes
+   `phosphor-shell-v19`, and so on). Static assets are cache-first, so a
    returning visitor otherwise keeps the old library.
 6. If a page loads the file with a `?v=` query, bump that query too.
 7. Update the version numbers in this file.
