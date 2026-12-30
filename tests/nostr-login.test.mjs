@@ -242,6 +242,19 @@ function flows(over) {
     eq('a failed import is a friendly failure', r.ok, false);
 }
 {
+    const h = flows({ store: { phosphor_ncryptsec: 'ncryptsec1:right', phosphor_pubkey: PUB } });
+    const shown = await h.f.revealBackup('right');
+    ok('a correct password reveals the backup', shown.ok);
+    eq('the backup includes the nsec', shown.nsec, 'nsec1created');
+    eq('the backup keeps the stored ncryptsec', shown.ncryptsec, 'ncryptsec1:right');
+    eq('revealing the backup does not rewrite the session', h.sess.getItem('phosphor_privkey_temp'), null);
+    eq('a wrong backup password is refused', (await h.f.revealBackup('wrong')).ok, false);
+}
+{
+    const h = flows();
+    eq('backup without a stored key is refused', (await h.f.revealBackup('right')).ok, false);
+}
+{
     const h = flows();
     eq('a short create password is refused', (await h.f.prepareAccount('short', 'short')).ok, false);
     eq('mismatched create passwords are refused', (await h.f.prepareAccount('longenough', 'different1')).ok, false);

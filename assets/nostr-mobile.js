@@ -464,6 +464,7 @@
             if (installPrompt) items.push({ label: 'Install app', run: install });
             if (visible('navLoginBtn')) items.push({ label: 'Log in', run: function () { login.click(); } });
             if (visible('navUnlockBtn')) items.push({ label: 'Unlock session', run: function () { $('navUnlockBtn').click(); } });
+            if (visible('navBackupBtn')) items.push({ label: 'Backup keys', run: function () { $('navBackupBtn').click(); } });
             if (visible('logoutBtn')) items.push({ label: 'Log out', danger: true, run: function () { if (global.confirm('> Log out of Phosphor?')) $('logoutBtn').click(); } });
             openSheet(items);
         });

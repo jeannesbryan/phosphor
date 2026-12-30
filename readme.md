@@ -12,7 +12,7 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Notifications & Mentions:** Dedicated hub to monitor replies, comments, mentions, reposts, reactions and incoming zaps targeting your node. Likes on the same note are grouped, the list can be filtered by type, and the menu shows how many are unread.
 *   **@Mentions & Automatic Tags:** Mentions render as `@name`. Typing `@` in a composer or in the article editor suggests accounts, followed ones first. Published notes get `t` tags for their hashtags and `p` tags for the people they mention.
 *   **Standard Bookmarks (NIP-51):** Publishes bookmarks to standard replaceable `kind: 10003` (`e` tags for notes and `a` tags for `30023` long-form articles) for cross-client interoperability with Amethyst, Damus, Primal, and Coracle, while transparently reading and migrating legacy `kind: 30003` (`d="bookmark"`) sets without losing relay hints or NIP-44 encrypted `.content`.
-*   **Versatile Authentication:** Supports NIP-07 browser extensions (nos2x, Alby), Secure Encrypted Keys (NIP-49 / ncryptsec), NIP-46 Remote Signers (`bunker://` paste, or a `nostrconnect://` QR / link that the signer opens), and Raw Private Keys (nsec/hex) using an internal client-side signer powered by `nostr-tools`. `[ CREATE ]` makes a new key on the device, encrypts it with a password, and shows the nsec and ncryptsec once so they can be saved. A new account starts with the default relays plus public Blossom servers, then publishes kind 10002 and kind 10063.
+*   **Versatile Authentication:** Supports NIP-07 browser extensions (nos2x, Alby), Secure Encrypted Keys (NIP-49 / ncryptsec), NIP-46 Remote Signers (`bunker://` paste, or a `nostrconnect://` QR / link that the signer opens), and Raw Private Keys (nsec/hex) using an internal client-side signer powered by `nostr-tools`. `[ CREATE ]` makes a new key on the device, encrypts it with a password, and shows the nsec and ncryptsec once so they can be saved. A new account starts with the default relays plus public Blossom servers, then publishes kind 10002 and kind 10063. `[ BACKUP ]` shows the nsec and ncryptsec again after the password is entered.
 *   **Quoted Notes (NIP-18):** A note that quotes another one shows the quoted note as a compact card. The quoted note is fetched from the relay named in its `q` tag, which is often not one of your own relays.
 *   **GitHub Link Cards:** A link to a repository or file on github.com renders a small card with the repo name, description, stars, language and file path. Cached locally for 6 hours; if the API is unreachable or rate-limited, the link simply stays a link.
 *   **Open Graph Link Cards:** A news or article URL renders a card with the page title, site name, description and image. The browser cannot read those pages itself (they send no CORS header), so a Pages Function at `/og` fetches the HTML and returns only the preview fields. If the preview is missing, the original link stays.
@@ -34,7 +34,7 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Universal Repost (NIP-18):** Supports reposting standard notes (Kind 6) and Generic Repost (Kind 16) for articles. Empty-content reposts still appear: Phosphor reads the `e` tag, fetches the original from the hinted relay, and draws the card after the original verifies. Audio files (`.opus`, `.mp3`, and similar) play in the note instead of remaining a bare link.
 *   **Quote & Threading:** Quote messages and open discussion threads easily using a clean modal interface. Includes a one-click auto-copy button to generate interactive Thread links. `[share]` uses the device share sheet when the browser has one, and copies the link otherwise. On a phone, sharing into Phosphor fills the composer.
 *   **Zap Payments (NIP-57):** ⚡ Support for sending sats to authors via Nostr-native zaps. Preset amounts (100/1K/10K sats) appear on every post that carries a zap-enabled Lightning address (lud16/lud06) in the author's profile — and on the profile header itself for the viewed user. Signs kind-9734 requests via your NIP-07 signer and pays through WebLN, with a copy-invoice fallback when no wallet extension is present. Zero new dependencies — built on the `nostr-tools` already bundled in `assets/vendor/`.
-*   **Live Zap Receipt Counters:** Every post card tallies incoming kind-9735 zap receipts through the shared metrics engine and renders a running `[⚡ sats]` total right next to the like/repost buttons — deduplicated across relays and isolated per post.
+*   **Live Zap Receipt Counters:** Every post card tallies incoming kind-9735 zap receipts through the shared metrics engine and renders a running `[⚡ sats]` total right next to the like/repost buttons — deduplicated across relays and isolated per post. Tapping the like, repost, or zap number opens the list of people behind it.
 *   **Multi-Relay Connection:** Pull and broadcast data across multiple relays independently and simultaneously. A publish waits for the relay `OK` frames and reports how many relays stored the event; a write that no relay accepted is treated as a failure, and the draft stays.
 *   **Targeted Relay Explorer:** Click on any verified NIP-05 domain on a user's profile to instantly open a dedicated timeline isolated to that specific node/instance.
 *   **Mute / Block List (NIP-51):** Kind 10000 mute lists hide matching pubkeys, words, hashtags and threads on the timeline, profile, relay explorer, bookmarks, notifications, threads and hashtag pages. Words and hashtags can be added from your own profile. `[mute]` and `[mute thread]` on a card add that account or thread to the same list.
@@ -95,9 +95,9 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 40 files, 3990 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 41 files, 4014 assertions
 
-node tests/nostr-guard.test.mjs         # 374 assertions
+node tests/nostr-guard.test.mjs         # 375 assertions
 node tests/nostr-note.test.mjs          # 265 assertions
 node tests/nostr-session.test.mjs       # 177 assertions
 node tests/nostr-profile.test.mjs       # 206 assertions
@@ -112,7 +112,8 @@ node tests/nostr-count.test.mjs         # 118 assertions
 node tests/nostr-report.test.mjs        # 117 assertions
 node tests/nostr-auth.test.mjs          # 114 assertions
 node tests/nostr-pulse-event.test.mjs   # 112 assertions
-node tests/nostr-login.test.mjs         # 126 assertions
+node tests/nostr-login.test.mjs         # 132 assertions
+node tests/nostr-reactors.test.mjs      # 17 assertions
 node tests/blossom-auth.test.mjs        # 105 assertions
 node tests/nostr-features.test.mjs      # 97 assertions
 node tests/nostr-paginate.test.mjs      # 96 assertions

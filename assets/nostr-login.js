@@ -387,6 +387,28 @@
                 });
             },
 
+            /* Show the stored key again after the reader proves the password.
+               Nothing about the session changes: this is a backup, not a login. */
+            revealBackup: function (password) {
+                var stored = storage ? storage.getItem('phosphor_ncryptsec') : null;
+                if (!password) return Promise.resolve(fail('> ERROR: Password required.'));
+                if (!stored) return Promise.resolve(fail('> ERROR: This login has no key stored in Phosphor. Use the extension or signer that holds it.'));
+                return Promise.resolve().then(loadTools).then(function (m) {
+                    var skBytes = m.nip49.decrypt(stored, password);
+                    var pubkey = m.nostrTools.getPublicKey(skBytes);
+                    var nip19 = m.nostrTools.nip19;
+                    return {
+                        ok: true,
+                        pubkey: pubkey,
+                        npub: nip19.npubEncode(pubkey),
+                        nsec: nip19.nsecEncode(skBytes),
+                        ncryptsec: stored
+                    };
+                }).catch(function () {
+                    return fail('> ERROR: Decryption failed. Incorrect password?');
+                });
+            },
+
             unlock: function (password) {
                 var stored = storage ? storage.getItem('phosphor_ncryptsec') : null;
                 if (!password) return Promise.resolve(fail('> ERROR: Password required.'));
@@ -575,6 +597,11 @@
             closeModal: closeModal
         });
 
+        installBackup(doc, flows, {
+            notify: notify,
+            storage: opts.storage || global.localStorage
+        });
+
         installCreateAccount(doc, flows, {
             notify: notify,
             reload: reload,
@@ -613,6 +640,100 @@
         count('unlockBtn');
 
         return wired;
+    }
+
+    function installBackup(doc, flows, ui) {
+        if (!doc || typeof doc.createElement !== 'function') return;
+        var logout = doc.getElementById('logoutBtn');
+        var unlock = doc.getElementById('navUnlockBtn');
+        var host = (logout && logout.parentNode) || (unlock && unlock.parentNode);
+        if (!host || doc.getElementById('navBackupBtn')) return;
+
+        var link = doc.createElement('a');
+        link.id = 'navBackupBtn';
+        link.href = '#';
+        link.className = 'hidden';
+        link.style.textDecoration = 'none';
+        link.style.color = 'inherit';
+        link.textContent = '[BACKUP]';
+        if (logout) host.insertBefore(link, logout);
+        else host.appendChild(link);
+
+        var modal = doc.getElementById('backupModal');
+        if (!modal) {
+            modal = doc.createElement('div');
+            modal.id = 'backupModal';
+            modal.className = 't-modal';
+            modal.innerHTML = '<div class="t-modal-content" style="max-width:450px;">'
+                + '<div class="t-card-header">> KEY_BACKUP</div>'
+                + '<div id="backupAsk">'
+                + '<p class="text-muted fs-small mb-3">Enter the password for this account to show the nsec and ncryptsec again.</p>'
+                + '<input type="password" id="backupPassword" class="t-input" placeholder="Enter password...">'
+                + '<button type="button" id="backupRevealBtn" class="t-btn w-100 mt-3">> SHOW_BACKUP</button>'
+                + '</div>'
+                + '<div id="backupShow" class="hidden">'
+                + '<p class="text-muted fs-small mb-2">Save these somewhere safe. Anyone with the nsec can use this account.</p>'
+                + '<label class="t-form-label">npub</label>'
+                + '<textarea id="backupNpub" class="t-editor-textarea mb-2" rows="2" readonly></textarea>'
+                + '<label class="t-form-label">nsec</label>'
+                + '<textarea id="backupNsec" class="t-editor-textarea mb-2" rows="2" readonly></textarea>'
+                + '<label class="t-form-label">ncryptsec</label>'
+                + '<textarea id="backupNcryptsec" class="t-editor-textarea mb-2" rows="3" readonly></textarea>'
+                + '</div>'
+                + '<div class="text-right mt-3"><button type="button" class="t-btn danger t-btn-sm" id="backupCloseBtn">[CLOSE]</button></div>'
+                + '</div>';
+            doc.body.appendChild(modal);
+        }
+
+        function hideSecrets() {
+            ['backupNsec', 'backupNcryptsec', 'backupNpub', 'backupPassword'].forEach(function (id) {
+                var el = doc.getElementById(id);
+                if (el) el.value = '';
+            });
+            var ask = doc.getElementById('backupAsk');
+            var show = doc.getElementById('backupShow');
+            if (ask) ask.classList.remove('hidden');
+            if (show) show.classList.add('hidden');
+        }
+        function close() {
+            hideSecrets();
+            modal.style.display = 'none';
+        }
+        function sync() {
+            var has = false;
+            try { has = !!(ui.storage && ui.storage.getItem('phosphor_ncryptsec')); } catch (e) {}
+            link.classList.toggle('hidden', !has);
+        }
+
+        link.addEventListener('click', function (e) {
+            e.preventDefault();
+            hideSecrets();
+            modal.style.display = 'flex';
+            var field = doc.getElementById('backupPassword');
+            if (field) try { field.focus(); } catch (err) {}
+        });
+        doc.getElementById('backupCloseBtn').addEventListener('click', close);
+        modal.addEventListener('click', function (e) { if (e.target === modal) close(); });
+        doc.getElementById('backupRevealBtn').addEventListener('click', function () {
+            var btn = doc.getElementById('backupRevealBtn');
+            var password = (doc.getElementById('backupPassword') || {}).value || '';
+            btn.textContent = '> CHECKING...';
+            return flows.revealBackup(password).then(function (result) {
+                btn.textContent = '> SHOW_BACKUP';
+                if (!result || !result.ok) {
+                    ui.notify((result && result.message) || '> ERROR: Could not open the backup.');
+                    return;
+                }
+                doc.getElementById('backupNpub').value = result.npub;
+                doc.getElementById('backupNsec').value = result.nsec;
+                doc.getElementById('backupNcryptsec').value = result.ncryptsec;
+                doc.getElementById('backupAsk').classList.add('hidden');
+                doc.getElementById('backupShow').classList.remove('hidden');
+                doc.getElementById('backupPassword').value = '';
+            });
+        });
+        sync();
+        setInterval(sync, 1500);
     }
 
     function installCreateAccount(doc, flows, ui) {
