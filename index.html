@@ -109,6 +109,7 @@
     <script src="/assets/nostr-composer.js?v=20261230b"></script>
     <script src="/assets/nostr-actions.js?v=20261230b"></script>
     <script src="/assets/nostr-reactors.js?v=20261231a"></script>
+    <script src="/assets/nostr-warning.js?v=20261231b"></script>
     <script src="/assets/nostr-profile-edit.js?v=20261230f"></script>
 
     <!-- NIP-11 relay capability probe + NIP-50 full-text search. -->
@@ -117,7 +118,7 @@
     <!-- Pure card helpers: tag reading, JSON payload, linkify, pace maths. -->
     <script src="/assets/nostr-card.js?v=20261116a"></script>
     <!-- The feed card renderer, lifted out of this page. -->
-    <script src="/assets/nostr-feed-card.js?v=20261230a"></script>
+    <script src="/assets/nostr-feed-card.js?v=20261231b"></script>
 </head>
 <body class="t-crt">
     <div class="t-container">
@@ -167,11 +168,12 @@
                         <input type="checkbox" id="pulseToggle">
                         <span class="t-checkmark"></span> 24H_PULSE
                     </label>
-                    <label class="t-checkbox-label m-0" title="Mark content as Not Safe For Work">
+                    <label class="t-checkbox-label m-0" title="Hide this note until the reader opens it">
                         <input type="checkbox" id="nsfwToggle">
-                        <span class="t-checkmark"></span> NSFW Tag
+                        <span class="t-checkmark"></span> CONTENT_WARNING
                     </label>
                 </div>
+                <input type="text" id="cwReason" class="t-input hidden" maxlength="80" placeholder="Reason readers will see, e.g. spoilers">
                 <div style="border-top: 1px dashed var(--t-green); padding-top: 1.5rem; margin-top: 1.5rem;">
                     <label class="t-form-label mb-3" style="display: block;">> PROOF_OF_WORK (DIFFICULTY: <span id="powVal">0</span>)</label>
                     <input type="range" min="0" max="16" value="0" class="t-range w-100" id="powSlider" oninput="document.getElementById('powVal').innerText=this.value">
@@ -1745,10 +1747,10 @@ function renderPost(ev, repostEv = null) {
 
             let tags = [["client", "Phosphor"]];
             if (pulseToggle.checked) tags.push(["expiration", String(Math.floor(Date.now() / 1000) + 86400)]);
-            if (nsfwToggle.checked) tags.push(["content-warning", "NSFW"]);
 
             let difficulty = parseInt(powSlider.value) || 0;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: tags, content: contentText, pubkey: currentUserPubkey };
+            if (window.NostrWarning) NostrWarning.attach(rawEvent, document.getElementById('composerCard'));
             rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             
             try {
@@ -1768,6 +1770,7 @@ function renderPost(ev, repostEv = null) {
                 window.dispatchEvent(new Event('ph-published'));
                 pulseToggle.checked = false;
                 nsfwToggle.checked = false;
+                if (window.NostrWarning) NostrWarning.reset(document.getElementById('composerCard'));
                 
                 eventsCache[signedEvent.id] = signedEvent; 
                 renderPost(signedEvent);
@@ -1782,6 +1785,7 @@ function renderPost(ev, repostEv = null) {
 
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
+            if (window.NostrWarning) NostrWarning.attach(rawEvent, document.getElementById('quoteModal'));
             rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try {
                 sendQuoteBtn.textContent = '> SIGNING...';

@@ -22,7 +22,7 @@ This client UI is built entirely on top of the [Terminal Framework](https://gith
 *   **Dynamic Configuration:** Multi-relay lists and Blossom servers are easily managed externally via a `config.json` file.
 *   **Event Deletion & Editing:** Full support for updating addressable Long-form content (`30000–39999` per NIP-01) and editing regular Notes via Event Deletion signals (NIP-09). `[delete]` on your own card publishes a kind 5 deletion and removes the card after a relay stores it.
 *   **Rich Media Support & Multi-Upload:** Automatically detects and renders inline image URLs and video formats (mp4, webm, ogg), and turns a standalone YouTube link into a full-width click-to-load player — thumbnail first, no iframe, no third-party script, and no YouTube cookie until you press play. Links sitting mid-sentence are left as plain links. Supported on the timeline, profile, bookmarks, relay explorer, threads, notifications, and long-form articles. Supports uploading up to 4 media files simultaneously via Blossom servers, neatly rendered in a responsive grid. Files can also be dropped onto the composer; each upload shows a preview and an optional alt-text field that is written into the NIP-92 `imeta` tag. The rule set lives once in `assets/nostr-embed.js` and is shared by all pages; when an event describes its media (NIP-92) that description is used, and when it does not, rendering is exactly what it always was.
-*   **Content Warning (NIP-36):** Toggle NSFW tags easily on the composer and auto-blurs sensitive incoming feeds with a click-to-reveal interface.
+*   **Content Warning (NIP-36):** The composer can mark a note or article with a content warning and the author's own reason. Readers see that reason first; the note stays blurred until they click to open it. An empty reason falls back to NSFW.
 *   **NIP-19 Entity Support:** Automatically parses Nostr links (naddr, npub, note, nevent) into interactive embeds. Search accepts a pasted npub, note or nevent and opens that profile or thread. Profile and thread URLs can use npub / nevent as well as hex. A shared link gets its own Open Graph title, description and image from a Pages Function that reads the profile or note from public relays.
 *   **Media Metadata (NIP-92):** Uploaded files carry an `imeta` tag describing what the extension cannot — MIME type, sha256, size and image dimensions. Incoming notes are read the same way: the declared `alt` replaces the generic "Media" label (so screen readers say something useful), a dead host falls back to the mirrors named in the event, and a video shows its declared poster frame.
 *   **Reporting (NIP-56):** Any note on the timeline or in a thread can be reported as kind 1984 with one of the spec's reasons (nudity, malware, profanity, illegal, spam, impersonation, other). A report is always an explicit action: nothing is filed without the user pressing send, and no reason is preselected. Phosphor does **not** hide or blur content because people filed reports — a report costs one event, so treating it as a moderation signal would hand a griefing tool to whoever is most motivated. Reports you filed are remembered (and read back from the relays) so the same item is not reported twice, on any device.
@@ -95,9 +95,9 @@ An empty array turns the feature off entirely. Nothing else needs changing.
 No build step, no test framework — plain Node, no network:
 
 ```
-for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 41 files, 4014 assertions
+for f in tests/*.test.mjs; do node "$f" | tail -1; done   # 42 files, 4037 assertions
 
-node tests/nostr-guard.test.mjs         # 375 assertions
+node tests/nostr-guard.test.mjs         # 376 assertions
 node tests/nostr-note.test.mjs          # 265 assertions
 node tests/nostr-session.test.mjs       # 177 assertions
 node tests/nostr-profile.test.mjs       # 206 assertions
@@ -114,6 +114,7 @@ node tests/nostr-auth.test.mjs          # 114 assertions
 node tests/nostr-pulse-event.test.mjs   # 112 assertions
 node tests/nostr-login.test.mjs         # 132 assertions
 node tests/nostr-reactors.test.mjs      # 17 assertions
+node tests/nostr-warning.test.mjs       # 22 assertions
 node tests/blossom-auth.test.mjs        # 105 assertions
 node tests/nostr-features.test.mjs      # 97 assertions
 node tests/nostr-paginate.test.mjs      # 96 assertions

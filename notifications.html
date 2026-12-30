@@ -91,6 +91,7 @@
     <script src="/assets/nostr-composer.js?v=20261230b"></script>
     <script src="/assets/nostr-actions.js?v=20261230b"></script>
     <script src="/assets/nostr-reactors.js?v=20261231a"></script>
+    <script src="/assets/nostr-warning.js?v=20261231b"></script>
     <script src="/assets/nostr-profile-edit.js?v=20261230f"></script>
 
 </head>
@@ -475,6 +476,7 @@
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent || !currentUserPubkey || !window.nostr) return;
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
+            if (window.NostrWarning) NostrWarning.attach(rawEvent, document.getElementById('quoteModal'));
             rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let pub = await window.NostrRelay.broadcast(activeSockets, signedEvent, { verb: "Event", tell: false }); let sentCount = (pub.accepted && pub.accepted.length) || 0; if (!sentCount) { alert('> ERROR: No relay stored this event.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; return; } alert(`> SUCCESS: Stored by ${sentCount} relays.`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (err) { alert('> ERROR: Failed to broadcast.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
@@ -865,6 +867,7 @@
             /* Newest first. Without this the page put each card wherever a relay
                happened to answer, which buried a fresh like under an old one. */
             placeNotificationCard(card, ev);
+            if (window.NostrWarning) NostrWarning.conceal(card, ev);
             if (window.NostrNip27) window.NostrNip27.upgrade(card);
             if (cardTargetId) requestNotifTarget(cardTargetId);
             if (window.NostrNote) window.NostrNote.decorateCard(card, ev, {

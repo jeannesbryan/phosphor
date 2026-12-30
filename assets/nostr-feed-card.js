@@ -379,6 +379,7 @@
             
             ctx.injectZapControls(card, ev);
             ctx.updateMetricsUI(ev.id);
+            if (window.NostrWarning) window.NostrWarning.conceal(card, ev);
 
             if (window.NostrNote) {
                 // NIP-18: if this note quotes another note, show its card. If the note

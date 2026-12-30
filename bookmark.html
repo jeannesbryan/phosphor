@@ -87,6 +87,7 @@
     <script src="/assets/nostr-composer.js?v=20261230b"></script>
     <script src="/assets/nostr-actions.js?v=20261230b"></script>
     <script src="/assets/nostr-reactors.js?v=20261231a"></script>
+    <script src="/assets/nostr-warning.js?v=20261231b"></script>
     <script src="/assets/nostr-profile-edit.js?v=20261230f"></script>
 
 </head>
@@ -842,6 +843,7 @@
                 `;
             }
             postsContainer.appendChild(card); injectZapControls(card, ev); updateMetricsUI(ev.id);
+            if (window.NostrWarning) NostrWarning.conceal(card, ev);
             if (window.NostrNip27) window.NostrNip27.upgrade(card);
             if (window.NostrNote) window.NostrNote.decorateCard(card, ev, {
                 get: (id) => eventsCache[id],
@@ -856,6 +858,7 @@
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent) return; if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
+            if (window.NostrWarning) NostrWarning.attach(rawEvent, document.getElementById('quoteModal'));
             rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let pub = await window.NostrRelay.broadcast(activeSockets, signedEvent, { verb: "Event", tell: false }); let sentCount = (pub.accepted && pub.accepted.length) || 0; if (!sentCount) { alert('> ERROR: No relay stored this event.'); try { if (typeof sendQuoteBtn !== 'undefined' && sendQuoteBtn) sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (e) {} try { if (typeof sendReplyBtn !== 'undefined' && sendReplyBtn) sendReplyBtn.textContent = '> POST_REPLY'; } catch (e) {} try { if (typeof sendEditBtn !== 'undefined' && sendEditBtn) sendEditBtn.textContent = '> UPDATE_EVENT'; } catch (e) {} return; } alert(`> QUOTE SUCCESS: Stored by ${sentCount} relays.`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });

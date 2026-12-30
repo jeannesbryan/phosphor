@@ -61,6 +61,7 @@
     <script src="/assets/nostr-composer.js?v=20261230b"></script>
     <script src="/assets/nostr-actions.js?v=20261230b"></script>
     <script src="/assets/nostr-reactors.js?v=20261231a"></script>
+    <script src="/assets/nostr-warning.js?v=20261231b"></script>
     <script src="/assets/nostr-profile-edit.js?v=20261230f"></script>
 
     <script src="/assets/nostr-paginate.js?v=20261225c"></script>
@@ -233,6 +234,7 @@
                 }
             });
             if (!inserted) feedContainer.appendChild(card);
+            if (window.NostrWarning) NostrWarning.conceal(card, ev);
             if (!profileCache[ev.pubkey]) requestProfileInfo(ev.pubkey);
         }
 

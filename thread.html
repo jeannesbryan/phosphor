@@ -92,6 +92,7 @@
     <script src="/assets/nostr-composer.js?v=20261230b"></script>
     <script src="/assets/nostr-actions.js?v=20261230b"></script>
     <script src="/assets/nostr-reactors.js?v=20261231a"></script>
+    <script src="/assets/nostr-warning.js?v=20261231b"></script>
     <script src="/assets/nostr-profile-edit.js?v=20261230f"></script>
 
 </head>
@@ -955,6 +956,7 @@
             injectZapControls(mainPostContainer.lastElementChild, ev);
             attachNoteExtras(mainPostContainer.lastElementChild, ev);
             updateMetricsUI(ev.id);
+            if (window.NostrWarning) NostrWarning.conceal(mainPostContainer.lastElementChild, ev);
         }
 
         /* Quotes (NIP-18) + GitHub link previews for one note card. Used by
@@ -1081,6 +1083,7 @@
             if (spot) NostrThread.mount(document, repliesContainer, card, ev, spot); else repliesContainer.appendChild(card);
             if (window.NostrNip27) window.NostrNip27.upgrade(card);
             attachNoteExtras(card, ev);
+            if (window.NostrWarning) NostrWarning.conceal(card, ev);
             injectZapControls(card, ev);
             updateMetricsUI(ev.id);
             if (spot) threadTree.release(ev.id).forEach(renderReply);
@@ -1099,6 +1102,7 @@
             let reply = (parentEvent && parentEvent.id === postId) ? window.NostrNote.buildReply(parentEvent, RELAYS, currentUserPubkey) : null;
             if (!reply) { alert('> ERROR: The post is not loaded yet, or cannot be replied to.'); return; }
             let rawEvent = { kind: reply.kind, created_at: Math.floor(Date.now() / 1000), tags: reply.tags, content: replyText, pubkey: currentUserPubkey };
+            if (window.NostrWarning) NostrWarning.attach(rawEvent, document.getElementById('replyComposer'));
             rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendReplyBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let pub = await window.NostrRelay.broadcast(activeSockets, signedEvent, { verb: "Event", tell: false }); let sentCount = (pub.accepted && pub.accepted.length) || 0; if (!sentCount) { alert('> ERROR: No relay stored this event.'); try { if (typeof sendQuoteBtn !== 'undefined' && sendQuoteBtn) sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (e) {} try { if (typeof sendReplyBtn !== 'undefined' && sendReplyBtn) sendReplyBtn.textContent = '> POST_REPLY'; } catch (e) {} try { if (typeof sendEditBtn !== 'undefined' && sendEditBtn) sendEditBtn.textContent = '> UPDATE_EVENT'; } catch (e) {} return; } if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> SUCCESS: Stored by ${sentCount} relays.`); replyContentInput.value = ''; sendReplyBtn.textContent = '> POST_REPLY'; eventsCache[signedEvent.id] = signedEvent; renderReply(signedEvent); } catch (err) { alert('> ERROR: Failed to broadcast.'); sendReplyBtn.textContent = '> POST_REPLY'; }
         });
@@ -1107,6 +1111,7 @@
             let quoteText = quoteContentInput.value.trim(); if (!quoteTargetEvent) return; if (!currentUserPubkey || !window.nostr) { alert('> ERROR: Not logged in!'); return; }
             let quote = window.NostrNote.buildQuote(quoteTargetEvent, quoteText, RELAYS); if (!quote) return;
             let rawEvent = { kind: 1, created_at: Math.floor(Date.now() / 1000), tags: quote.tags, content: quote.content, pubkey: currentUserPubkey };
+            if (window.NostrWarning) NostrWarning.attach(rawEvent, document.getElementById('quoteModal'));
             rawEvent = window.NostrImeta.finalize(rawEvent); rawEvent = window.NostrNote.withContentTags(rawEvent);   // NIP-92: attach media metadata before signing
             try { sendQuoteBtn.textContent = '> SIGNING...'; let signedEvent = await window.nostr.signEvent(rawEvent); let pub = await window.NostrRelay.broadcast(activeSockets, signedEvent, { verb: "Event", tell: false }); let sentCount = (pub.accepted && pub.accepted.length) || 0; if (!sentCount) { alert('> ERROR: No relay stored this event.'); try { if (typeof sendQuoteBtn !== 'undefined' && sendQuoteBtn) sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; } catch (e) {} try { if (typeof sendReplyBtn !== 'undefined' && sendReplyBtn) sendReplyBtn.textContent = '> POST_REPLY'; } catch (e) {} try { if (typeof sendEditBtn !== 'undefined' && sendEditBtn) sendEditBtn.textContent = '> UPDATE_EVENT'; } catch (e) {} return; } if (outboxRouter) outboxRouter.fanout(signedEvent, { alreadyUrls: RELAYS }); alert(`> QUOTE SUCCESS: Stored by ${sentCount} relays.`); closeQuoteModal(); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; eventsCache[signedEvent.id] = signedEvent; renderReply(signedEvent); } catch (err) { alert('> ERROR: Failed to send quote.'); sendQuoteBtn.textContent = '> BROADCAST_QUOTE'; }
         });
