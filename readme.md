@@ -62,6 +62,8 @@ Since Phosphor runs 100% purely client-side (Vanilla HTML/CSS/JS), there is no d
 3. You can run a local web server within the folder (e.g., `python -m http.server 5500`) or simply host it on static hosting providers like **Cloudflare Pages** or GitHub Pages.
 4. Open your browser and navigate to the address.
 
+Vendored libraries, and how to update them, are listed in [VENDOR.md](VENDOR.md).
+
 ## 🔍 Profile lookup and the relay index trade-off
 
 Names come from `kind 0` events. The four timeline relays do not hold most of them,
