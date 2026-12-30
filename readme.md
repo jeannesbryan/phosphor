@@ -63,6 +63,7 @@ Since Phosphor runs 100% purely client-side (Vanilla HTML/CSS/JS), there is no d
 4. Open your browser and navigate to the address.
 
 Vendored libraries, and how to update them, are listed in [VENDOR.md](VENDOR.md).
+Notes for later coding agents are in [AGENTS.md](AGENTS.md).
 
 ## 🔍 Profile lookup and the relay index trade-off
 
